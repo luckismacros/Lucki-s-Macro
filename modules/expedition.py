@@ -76,6 +76,16 @@ UNIT_CHECK_LOOKS = 3              # best of this many captures, 0.2s apart
 # session) so the threshold can be tuned from what the bot actually saw.
 UNIT_CHECK_DEBUG_ZONE = (0.55, 0.80)
 UNIT_CHECK_DEBUG_MAX = 10
+# Units still in the hotbar before Start Game: the macro is replayed this many times at most.
+UNIT_REPLAYS_MAX = 2
+# Start Game: how long to wait for it before a run, and how many times it's clicked and checked.
+START_GAME_WAIT = 20.0
+START_ROUNDS = 3
+# Waiting for the stage with only its Auto Play toggle up this long: the run began by itself.
+AUTO_START_WAIT = 40.0
+# Nothing at all seen for this long during a run: the middle of the screen is clicked once, which
+# picks an upgrade card if one is up that wasn't recognised. Again no sooner than this.
+QUIET_RESCUE_SECONDS = 180.0
 
 
 def _unit_tag_confidence(screenshot):
@@ -267,6 +277,7 @@ class ExpeditionRunner:
         # timer restarts every time a popup is seen, so a button that is seen but never
         # responds would otherwise be retried forever - see play_run().
         self._last_progress = time.time()
+        self._last_rescue = time.time()
 
     def _phase(self, text, color="#4fc3f7"):
         if self.set_phase:
@@ -338,16 +349,61 @@ class ExpeditionRunner:
               f"record it first (F8 in-game).")
         return _halt("UNIT MACRO MISSING")
 
+    def _ensure_units_placed(self):
+        """
+        Before Start Game: no unit card may be left in the hotbar. Any that is gets the macro
+        replayed, up to UNIT_REPLAYS_MAX times; if some still can't be placed the run starts
+        anyway (with a screenshot), because standing here helps nothing.
+        True / False / "RECONNECTED".
+        """
+        for replay in range(UNIT_REPLAYS_MAX + 1):
+            if config.STOP_REQUESTED:
+                return False
+            if not self._units_in_bar():
+                return True
+            if replay == UNIT_REPLAYS_MAX:
+                break
+            print(f"[Expedition] Units are still in the hotbar - replaying the macro "
+                  f"({replay + 1}/{UNIT_REPLAYS_MAX}).")
+            outcome = self._play_unit_macro()
+            if outcome is not True:
+                return outcome
+        path = health.save_debug_screenshot("expedition_units_not_placed")
+        print(f"[Expedition] WARNING: some units are still in the hotbar after {UNIT_REPLAYS_MAX} replays "
+              f"(screen saved: {path}) - starting anyway.")
+        return True
+
+    @staticmethod
+    def _stage_running(shot):
+        """True if the stage's Auto Play toggle is up with no pre-start button: the run has begun."""
+        pre_start = _find(config.EXP_MAP_BTN, shot) or _find(config.START_GAME_BTN, shot)
+        on_stage = _find(config.AUTOPLAY_ON_BTN, shot) or _find(config.AUTOPLAY_OFF_BTN, shot)
+        return bool(on_stage and not pre_start)
+
     def _click_start_game(self, timeout):
-        """Waits for Start Game, clicks it once settled, re-clicks if it stays. True / False / "RECONNECTED" / "TIMEOUT"."""
+        """
+        Waits for Start Game and clicks it, checking each time that it went away and trying again
+        up to START_ROUNDS times. True / False / "RECONNECTED" / "TIMEOUT".
+        """
         result = poll_until([target(config.START_GAME_BTN, True, debug_label="start_game_btn")],
                             interval=0.5, label="expedition_start_game", timeout=timeout, stuck_timeout=None)
         if result is not True:
             return result
-        match = _find(config.START_GAME_BTN)
-        if match and not click_until_gone(config.START_GAME_BTN, match, "expedition_start_game", clicks=2):
+        for attempt in range(1, START_ROUNDS + 1):
+            match = _find(config.START_GAME_BTN)
+            if not match:
+                return True                       # gone: it took (or the game began by itself)
+            match = settle_match(config.START_GAME_BTN, match, "expedition_start_game") or match
+            click_until_gone(config.START_GAME_BTN, match, "expedition_start_game", clicks=2 if attempt == 1 else 1)
             if config.STOP_REQUESTED:
                 return False
+            time.sleep(1.0 * config.SLOWNESS)
+            if not _find(config.START_GAME_BTN):
+                return True
+            print(f"[Expedition] Start Game is still up after clicking (try {attempt}/{START_ROUNDS}).")
+        path = health.save_debug_screenshot("expedition_start_not_taken")
+        print(f"[Expedition] Start Game still won't take (screen saved: {path}) - carrying on, "
+              f"the run loop presses it again whenever it sees it.")
         return True
 
     # --- pre-start -----------------------------------------------------------------
@@ -357,14 +413,35 @@ class ExpeditionRunner:
 
         self._phase("WAITING FOR STAGE")
         print("[Expedition] Waiting for the stage to load (Expedition Map button)...")
-        result = poll_until([target(config.EXP_MAP_BTN, True, debug_label="expedition_map_btn")],
-                            interval=1.0, label="expedition_stage_load",
+        # With the game's Auto Start on, the run begins by itself: the pre-start buttons come and
+        # go, or never show. The stage's Auto Play toggle up with neither of them says it began.
+        started = {"streak": 0, "gone": False, "since": time.time()}
+
+        def auto_started(shot):
+            on_stage = _find(config.AUTOPLAY_ON_BTN, shot) or _find(config.AUTOPLAY_OFF_BTN, shot)
+            if not on_stage:
+                started["gone"], started["streak"] = True, 0      # the old stage's UI left: loading
+                return None
+            started["streak"] += 1
+            # After a Repeat Stage the old UI never leaves, so a long wait counts too.
+            long_wait = time.time() - started["since"] >= AUTO_START_WAIT
+            return "AUTO_STARTED" if started["streak"] >= 3 and (started["gone"] or long_wait) else None
+
+        result = poll_until([target(config.EXP_MAP_BTN, "PRESTART", debug_label="expedition_map_btn"),
+                             target(config.START_GAME_BTN, "PRESTART", debug_label="expedition_start_up")],
+                            interval=1.0, label="expedition_stage_load", custom_check=auto_started,
                             stuck_timeout=config.STUCK_TIMEOUT_MENU, lobby_grace=25.0)
-        if result is not True:
+        if result not in ("PRESTART", "AUTO_STARTED"):
             return result
+        auto = result == "AUTO_STARTED"
+        if auto:
+            print("[Expedition] The stage is already running (the game's Auto Start is on) - placing the "
+                  "units now.")
         time.sleep(1.0)
 
-        if self.material != config.EXPEDITION_RANDOM_MATERIAL:
+        if auto:
+            print("[Expedition] Skipping the route (the run began before it could be picked).")
+        elif self.material != config.EXPEDITION_RANDOM_MATERIAL:
             self._phase("PICKING ROUTE", "#2e7d32")
             opened = expedition_map.open_map()
             if opened in ("RECONNECTED", False):
@@ -391,14 +468,23 @@ class ExpeditionRunner:
         result = self._play_unit_macro()
         if result is not True:
             return result
+        result = self._ensure_units_placed()
+        if result is not True:
+            return result
 
         self._phase("STARTING RUN")
-        result = self._click_start_game(timeout=20.0)
+        result = self._click_start_game(timeout=3.0 if auto else START_GAME_WAIT)
         if result in ("RECONNECTED", False):
             return result
         if result == "TIMEOUT":
-            print("[Expedition] WARNING: Start Game never appeared - carrying on and watching the run; "
-                  "the stuck timer will stop things if nothing happens.")
+            shot = capture_screen()
+            if self._stage_running(shot):
+                print("[Expedition] No Start Game to press - the run has begun (Auto Start, or the macro "
+                      "pressed it).")
+            else:
+                path = health.save_debug_screenshot("expedition_no_start_game")
+                print(f"[Expedition] WARNING: Start Game never appeared (screen saved: {path}) - carrying on "
+                      f"and watching the run; the run loop presses it if it shows up.")
         else:
             print("[Expedition] Start Game clicked.")
 
@@ -511,6 +597,10 @@ class ExpeditionRunner:
         Continue popup is up, and the next one seen is a new popup. Never ends the poll.
         """
         self._last_popup_kind = None
+        # Quiet for a long while: a screen may be up that no picture here recognises (an upgrade
+        # card pick that changed look). The middle of the screen picks a card and does nothing else.
+        if time.time() - max(self._last_progress, self._last_rescue) >= QUIET_RESCUE_SECONDS:
+            return "RESCUE"
         return None
 
     def play_run(self):
@@ -545,7 +635,14 @@ class ExpeditionRunner:
             if result != "CONTINUE":
                 self._last_popup_kind = None  # a different screen: the old popup is gone
 
-            if result == "UPGRADE":
+            if result == "RESCUE":
+                self._last_rescue = time.time()
+                print(f"[Expedition] Nothing recognised for {QUIET_RESCUE_SECONDS / 60:.0f} minutes - "
+                      f"clicking the middle of the screen in case an upgrade card is waiting.")
+                click_at(config.REFERENCE_WIDTH // 2, config.REFERENCE_HEIGHT // 2)
+                time.sleep(0.5)
+
+            elif result == "UPGRADE":
                 match = _find(config.EXP_SELECT_UPGRADE_TEXT)
                 if match:
                     print("[Expedition] Upgrade cards - clicking the middle of the screen.")
@@ -581,13 +678,9 @@ class ExpeditionRunner:
                 # A Start Game after the run began (a defense node): reaching it can
                 # remove placed units, which go back to the hotbar. Put them back
                 # before the wave starts - but only if there is anything to put back.
-                if self._units_in_bar():
-                    print("[Expedition] Defense Start Game - units are back in the hotbar, replaying the macro first.")
-                    outcome = self._play_unit_macro()
-                    if outcome is not True:
-                        return outcome
-                else:
-                    print("[Expedition] Defense Start Game - hotbar is empty, starting straight away.")
+                outcome = self._ensure_units_placed()
+                if outcome is not True:
+                    return outcome
                 outcome = self._click_start_game(timeout=8.0)
                 if outcome in (False, "RECONNECTED"):
                     return outcome

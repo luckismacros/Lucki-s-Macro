@@ -224,6 +224,70 @@ def click_map(map_key):
     time.sleep(0.5)
     return True
 
+# --- the act list ----------------------------------------------------------------
+ACT_SCROLL_NOTCHES = 4           # per step: under a page, so no tile is stepped over
+ACT_SCROLL_STEPS = 10
+ACT_TO_END_NOTCHES = 40          # more than the whole list: lands on its end
+
+
+def _act_looks(act_key):
+    """The pictures one act tile can have: the usual one, and the selected look where it differs."""
+    looks = [config.ACT_TEMPLATES[act_key]]
+    selected = config.ACT_SELECTED_TEMPLATES.get(act_key)
+    return looks + [selected] if selected else looks
+
+
+def _find_act(looks, shot, debug_label=None):
+    """(x, y, confidence, template) for the first of these pictures on screen, or None."""
+    for template in looks:
+        found = find_template(shot, template, config.MATCH_THRESHOLD, debug_label=debug_label)
+        if found:
+            return found + (template,)
+    return None
+
+
+def _act_anchor(shot, exclude):
+    """A point on the act list to put the cursor on: any other act tile that's on screen."""
+    for key, path in config.ACT_TEMPLATES.items():
+        if key != exclude:
+            hit = find_template(shot, path, config.MATCH_THRESHOLD)
+            if hit:
+                return (hit[0], hit[1])
+    return config.ACT_LIST_HOVER
+
+
+def _sweep_acts(act_key, looks, debug_label):
+    """
+    Scrolls the act list until the tile shows. The cursor goes on one of the list's own tiles,
+    because the wheel goes to what's under it. Infinite and Master are at the end of the list, so
+    those start from its end, the others from its start. Match or None.
+    """
+    anchor = _act_anchor(capture_screen(), act_key)
+    to_end = act_key in ("infinite", "master")
+    print(f"[{debug_label}] Not in view - scrolling the act list (cursor at {anchor}).")
+    for forward in ((True, False) if to_end else (False, True)):
+        (scroll_maps_right if forward else scroll_maps_left)(hover=anchor, notches=ACT_TO_END_NOTCHES)
+        time.sleep(0.4 * config.SLOWNESS)
+        previous = capture_screen()
+        for _ in range(ACT_SCROLL_STEPS):
+            if config.STOP_REQUESTED:
+                return None
+            match = _find_act(looks, previous)
+            if match:
+                return match
+            # Away from the end it started at, a step at a time.
+            (scroll_maps_left if forward else scroll_maps_right)(hover=anchor, notches=ACT_SCROLL_NOTCHES)
+            time.sleep(0.3 * config.SLOWNESS)
+            current = capture_screen()
+            if not _frames_differ(previous, current):
+                break                       # the other end of the list
+            previous = current
+        match = _find_act(looks, previous, debug_label=debug_label)
+        if match:
+            return match
+    return None
+
+
 def click_act(map_key, act_key):
     """
     Finds the act's numbered tile in the act list and clicks it. The template is
@@ -242,13 +306,19 @@ def click_act(map_key, act_key):
         return False
 
     debug_label = f"act_{act_key}"
-    match = _find_within(template, debug_label)
+    looks = _act_looks(act_key)
+    match = _find_act(looks, capture_screen())
+    if not match:
+        # A quest adds Eclipse and Infernal tiles above Act 1, which pushes the end of the list
+        # (Infinite, Master) off the panel: it has to be scrolled to.
+        match = _find_act(looks, capture_screen()) or _sweep_acts(act_key, looks, debug_label)
     if not match:
         print(f"[click_act] Could not find '{act_key}' tile on screen.")
         health.report_missing_template(capture_screen(), debug_label, template)
         return False
 
-    match = settle_match(template, match, debug_label) or match
+    template = match[3]
+    match = settle_match(template, match[:3], debug_label) or match[:3]
     x, y, confidence = match
     print(f"[click_act] Found '{act_key}' at ({x}, {y}), confidence={confidence:.2f} - clicking.")
     click_at(x, y)

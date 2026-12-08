@@ -906,6 +906,14 @@ ACT_TEMPLATES = {
     "infinite": "assets/templates/story/act_infinite.png",
     "master":   "assets/templates/story/act_master.png",
 }
+# Master's tile looks different once it's the selected one (blue): the usual picture scores 0.46 on
+# it. This is just its letter, cut from a live 1919-wide capture and rescaled: 0.98 on the tile and
+# 0.51 at most anywhere else - including the selected "1" tile, which the whole tile scored 0.70 on
+# and would have been clicked instead.
+ACT_SELECTED_TEMPLATES = {"master": "assets/templates/story/act_master_selected.png"}
+TEMPLATE_THRESHOLDS["assets/templates/story/act_master_selected.png"] = 0.78
+# Where to put the cursor to scroll the act list when none of its tiles can be seen (reference px).
+ACT_LIST_HOVER = (345, 320)
 
 # Raids - same vision-driven approach as Story: the raid card is found by its own
 # artwork (see modules/gamemode_select.click_raid()). A second raid means the
@@ -1206,6 +1214,9 @@ EXP_EXTRACT_BTN = f"{EXPEDITION_DIR}/Extract.png"
 EXP_AFTER_EXTRACT_BTN = f"{EXPEDITION_DIR}/After_Extract.png"
 EXP_REPEAT_STAGE_BTN = f"{EXPEDITION_DIR}/Repeat_Stage.png"
 EXP_SELECT_UPGRADE_TEXT = f"{EXPEDITION_DIR}/Select_An_Upgrade.png"
+# It scored 0.40 at most on 103 saved screens without the cards, so a lower bar loses nothing: the
+# cards' look can drift with the game, and a miss leaves the run waiting.
+TEMPLATE_THRESHOLDS[EXP_SELECT_UPGRADE_TEXT] = 0.65
 EXP_ENCOUNTER_SIGNAL = f"{EXPEDITION_DIR}/Encounter_Signal.png"
 # A second "this popup is an encounter" signal: the small "!" icon on the encounter bar
 # (2026-09-28). Captured at 1919 wide and rescaled by 1600/1919 (originals in
