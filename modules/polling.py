@@ -157,7 +157,8 @@ def click_stage_button(template, match, label, clicks=1):
     return leave_for_new_server(label)
 
 
-def leave_for_new_server(label):
+def leave_for_new_server(label, why="The stage won't repeat, so this server may be shutting down.",
+                         lobby_wait=NEW_SERVER_LOBBY_WAIT):
     """
     Gets off this server: through the menus to the lobby or, if that doesn't work, out of the game
     and back in through Roblox's home screen. "RECONNECTED" once at the lobby, False otherwise.
@@ -166,9 +167,9 @@ def leave_for_new_server(label):
     from modules import notify
     from modules.reconnect import leave_and_rejoin, restore_window
     print(f"[{label}] Going to the lobby for a new server.")
-    notify.send("The stage won't repeat, so this server may be shutting down. Going to the lobby for a new one.",
+    notify.send(f"{why} Going to the lobby for a new one.",
                 category="problems", title="Changing server", good=None)
-    if return_to_lobby(timeout=NEW_SERVER_LOBBY_WAIT):
+    if return_to_lobby(timeout=lobby_wait):
         return "RECONNECTED"
     if config.STOP_REQUESTED:
         return False

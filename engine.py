@@ -49,6 +49,7 @@ from modules.portal_select import run_portal_flow, reselect_portal, click_select
 from modules.polling import poll_until, target
 from modules.portal_reward import pick_portal_reward
 from modules.expedition import ExpeditionRunner
+from modules.polling import leave_for_new_server
 from modules.bossrush import BossRushRunner
 from modules.monster_clash import MonsterClashRunner, reset_rift_state
 from modules.stats import SESSION
@@ -82,6 +83,12 @@ RESTART_RESET_AFTER = 600
 # Stops that Never Stop deliberately does NOT restart after: hitting the defeat limit is
 # a choice made in Settings, not a problem to recover from.
 NEVER_STOP_EXEMPT_PREFIXES = ("TOO MANY DEFEATS",)
+
+# Expeditions: a stuck run leaves the server and starts over from the lobby, Never Stop on or off,
+# this many times in a row (a finished run starts the count again). Not for these stops, which
+# a new server doesn't change.
+EXPEDITION_RECOVERIES = 3
+EXPEDITION_NO_RECOVERY = ("TOO MANY DEFEATS", "UNIT MACRO MISSING", "ROBLOX CLOSED")
 
 # Never Stop's last resort: after this many restarts in a row without a healthy stretch in
 # between (RESTART_RESET_AFTER), the game itself is probably wedged in a way no restart from
@@ -1439,6 +1446,34 @@ class BotEngine:
         finally:
             self._cleanup()
 
+    def _recover_expedition(self, attempt):
+        """
+        An expedition step failed: leave the server and get back to the lobby, so the run starts over.
+        True once there. False if the run was stopped or paused, a new server can't help, it has
+        been tried EXPEDITION_RECOVERIES times already, or the lobby couldn't be reached - the
+        reason for the stop is left in place then.
+        """
+        reason = config.STUCK_DETECTED
+        if (not reason or self.user_stop_requested or self.paused or attempt > EXPEDITION_RECOVERIES
+                or reason.startswith(EXPEDITION_NO_RECOVERY)):
+            return False
+        self.log(f"The expedition got stuck ({reason}) - leaving and starting over from the lobby "
+                 f"(try {attempt}/{EXPEDITION_RECOVERIES}).")
+        self.set_phase("STUCK - STARTING OVER", "#ffb300")
+        # The failure stopped the run; it has to be running again for the way out to work.
+        config.STUCK_DETECTED = None
+        config.STOP_REQUESTED = False
+        if self.user_stop_requested or self.paused:      # pressed in that very moment
+            config.STOP_REQUESTED = True
+            return False
+        left = leave_for_new_server("expedition", why=f"The expedition got stuck ({reason}).", lobby_wait=30.0)
+        if left == "RECONNECTED":
+            return True
+        if not self.user_stop_requested and not self.paused:
+            config.STUCK_DETECTED = config.STUCK_DETECTED or reason
+            config.STOP_REQUESTED = True
+        return False
+
     def run_expedition(self, expedition_key, difficulty, material, preset_name, zoom_out_steps=None):
         """
         Farms one expedition: lobby -> (route, camera, units, Start Game) -> run ->
@@ -1479,6 +1514,7 @@ class BotEngine:
             else:
                 stage = "PRESTART"
             need_nav = state == "LOBBY" or left_server
+            recoveries = 0      # in a row, without a finished run in between
 
             while not config.STOP_REQUESTED:
                 if need_nav:
@@ -1491,6 +1527,9 @@ class BotEngine:
                             continue
                         self.log(f"Failed to navigate to {label}.")
                         _mark_failure("EXPEDITION NAVIGATION FAILED")
+                        recoveries += 1
+                        if self._recover_expedition(recoveries):
+                            continue
                         return
                     self._nav_failures = 0
                     need_nav = False
@@ -1504,6 +1543,10 @@ class BotEngine:
                         continue
                     if not result:
                         _mark_failure("EXPEDITION START FAILED")
+                        recoveries += 1
+                        if self._recover_expedition(recoveries):
+                            need_nav = True
+                            continue
                         return
                     stage = "INRUN"
 
@@ -1513,6 +1556,7 @@ class BotEngine:
                     need_nav = True
                     continue
                 if result == "REPEAT":
+                    recoveries = 0
                     if self._limit_reached():
                         # Repeat Stage is found but deliberately NOT clicked here (see
                         # modules.expedition.ExpeditionRunner.play_run()'s own comment) -
@@ -1534,6 +1578,10 @@ class BotEngine:
                     stage = "PRESTART"
                     continue
                 _mark_failure("EXPEDITION RUN FAILED")
+                recoveries += 1
+                if self._recover_expedition(recoveries):
+                    need_nav = True
+                    continue
                 return
         except Exception as e:
             self._report_crash(e)

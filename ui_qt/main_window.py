@@ -37,7 +37,7 @@ from input_controller import (
 )
 
 from . import theme, dialogs, docking, phases, brand
-from .pages import PAGE_CLASSES
+from .pages import PAGE_CLASSES, OthersPage
 from .widgets import (
     NavList, Button, IconButton, StatusPill, Card, CheckRow, StatCard, ActivityBar, SwapColumn,
     Toast, PulseDot, VScroll, label, icon_pixmap, add_shadow,
@@ -304,7 +304,8 @@ class MainWindow(QMainWindow):
 
         col.addSpacing(6)
         col.addWidget(label("WHAT TO FARM", "section"))
-        self.nav = NavList([(k, t, i, config.GAMEMODES.get(k, {}).get("enabled", True)) for k, t, i in NAV])
+        self.nav = NavList([(k, t, i, config.GAMEMODES.get(k, {}).get("enabled", True))
+                            for k, t, i in NAV if not config.mode_hidden(k)])
         self.nav.changed.connect(self._on_nav)
         col.addWidget(self.nav)
 
@@ -1166,7 +1167,9 @@ class MainWindow(QMainWindow):
         return False, "Couldn't get back to the lobby within 2 minutes - see the screenshot."
 
     # Modes /mode can start: every page with a run of its own.
-    BOT_MODES = [(key, {"others": "Others (Gem Farm / Sharkfang / Sho)", "events": "Events (Halloween)"}.get(key, label)) for key, label, _ in NAV]
+    BOT_MODES = [(key, {"others": "Others (" + " / ".join(text for _, text in OthersPage.shown_modes()) + ")",
+                        "events": "Events (Halloween)"}.get(key, label))
+                 for key, label, _ in NAV if not config.mode_hidden(key)]
 
     def bot_mode(self, key, monster_clash_mode=None):
         return self._bot_action("mode", lambda: self._bot_mode(key, monster_clash_mode))
@@ -1178,7 +1181,7 @@ class MainWindow(QMainWindow):
         switched between Farm and Rift hunt here.
         """
         page = self.pages.get(key)
-        if page is None:
+        if page is None or config.mode_hidden(key):
             return False, f"Unknown mode '{key}'."
         if self.engine.running:
             self.log(f"Discord: switching to {key} - stopping the current run first.")
@@ -1716,7 +1719,7 @@ class MainWindow(QMainWindow):
                 except Exception as e:
                     print(f"[ui] Couldn't restore the {key} page: {e}")
         mode = ui.get("mode")
-        if mode not in self.pages or not config.GAMEMODES.get(mode, {"enabled": True}).get("enabled"):
+        if mode not in self.pages or config.mode_hidden(mode) or not config.GAMEMODES.get(mode, {"enabled": True}).get("enabled"):
             mode = "portals"
         self.nav.select(mode, emit=False, animate=False)
         self._show_page(mode)

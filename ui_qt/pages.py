@@ -1335,22 +1335,27 @@ class OthersPage(ModePage):
       Gem Farm  - King's Tomb's Master stage on the game's Auto Play, repeated by the game's own
                   Auto Start + Auto Retry (100 gems every 40-50s) - modules/gem_farm.py.
       Sharkfang - the limited Tidal Siege event: fish, bin the junk, use the tooth in the storm,
-                  restart after a Sharkfang or 18 minutes without a tooth - modules/sharkfang.py. Remove this
-                  option when the event ends.
+                  restart after a Sharkfang or 18 minutes without a tooth - modules/sharkfang.py. The event
+                  is over: hidden by config.HIDDEN_FARMS.
       Sho       - the Infernal story stage on Auto Play for Torn Photos, then the recorded walk to the
                   NPC on Flaming Monastery to turn 16 in for Sho - modules/sho.py.
     The Halloween Event is on the Events page.
     """
     key = "others"
-    runs_unit_hint = ("Gem Farm: each win is about 100 gems. Sharkfang: each Sharkfang obtained. "
-                      "Sho: each Infernal match.")
-
     _MODES = [("gem", "Gem Farm"), ("sharkfang", "Sharkfang"), ("sho", "Sho")]
+    runs_unit_hint = ("Gem Farm: each win is about 100 gems. "
+                      + ("" if "sharkfang" in config.HIDDEN_FARMS else "Sharkfang: each Sharkfang obtained. ")
+                      + "Sho: each Infernal match.")
+
+    @classmethod
+    def shown_modes(cls):
+        """The farms on offer - past events (config.HIDDEN_FARMS) are left out."""
+        return [(key, text) for key, text in cls._MODES if key not in config.HIDDEN_FARMS]
 
     def __init__(self, host):
         super().__init__(host)
         c1 = self.add_card(StepCard(1, "What to farm"))
-        self.mode = Segmented(self._MODES, "gem")
+        self.mode = Segmented(self.shown_modes(), "gem")
         self.mode.changed.connect(self._on_mode)
         c1.body.addWidget(self.mode)
         c1.set_done(True)
@@ -1489,7 +1494,7 @@ class OthersPage(ModePage):
         if "walk" in data:
             self.walk_picker.restore(data["walk"])
         # Halloween saved here before the Events page existed: that moved there.
-        if data.get("mode") in dict(self._MODES):
+        if data.get("mode") in dict(self.shown_modes()):
             self.mode.set_value(data["mode"], animate=False)
         self.rod.setChecked(bool(data.get("rod", False)))
         fish = data.get("fish")
@@ -1740,7 +1745,14 @@ class QueuePage(ModePage):
                 i["mode"] = "events"
             elif i.get("mode") == "events" and step_mode == "sharkfang":
                 i["mode"] = "others"
-        self.items = [i for i in items if i.get("mode") in PAGE_CLASSES]
+        self.items = []
+        for i in items:
+            farm = (i.get("state") or {}).get("mode") if i.get("mode") == "others" else None
+            if config.mode_hidden(i.get("mode")) or farm in config.HIDDEN_FARMS:
+                # Its page would fall back to another farm and play that instead.
+                print(f"[queue] Left out a saved step of a past event: {i.get('summary', i.get('mode'))}.")
+            elif i.get("mode") in PAGE_CLASSES:
+                self.items.append(i)
         self.repeat.setChecked(bool(data.get("repeat", False)))
         self.skip_stuck.setChecked(bool(data.get("skip_stuck", False)))
         self._rebuild()

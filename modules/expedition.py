@@ -29,10 +29,9 @@ hotbar is checked for unit cards (their "Lvl" tag) and the macro replays only if
 are there. Replaying unconditionally worked but cost ~40s per defense for nothing when
 every unit was still on the field (the macro replays at its recorded pace).
 
-The check is tuned from real numbers: a single-size search read 0.71 on a live defense
-screen that had units in the bar, too low for the original 0.80 bar. It now searches
-only the bottom of the screen, at a few sizes, best of a few looks, against
-UNIT_TAG_MIN_CONFIDENCE - screens without unit cards topped out at 0.52 that way.
+The check looks only at the thin row where the cards' "Lvl" tags sit, and counts them. It used
+to search the whole bottom of the screen, where the "Payload Lvl 4" text under an EMPTY hotbar
+scored 0.64-0.68 and passed for a unit: the macro then replayed twice before every Start Game.
 
 Every non-user failure path goes through _halt(), which sets config.STUCK_DETECTED -
 the rule that stops a real problem from being reported as a clean "Run finished".
@@ -65,18 +64,19 @@ SAME_POPUP_SECONDS = 60.0
 POPUP_DEBUG_MAX_PER_KIND = 3
 _popup_debug_saved = {}
 
-# Hotbar unit check (see the module docstring). Measured: unit cards 1.00 on the full
-# bar and on a 2-card bar, 0.71 live with the older single-size search; no unit cards
-# 0.45 on the empty bar and <= 0.52 on the bottom of every map screen.
-UNIT_TAG_MIN_CONFIDENCE = 0.64
-UNIT_TAG_SCALES = (0.90, 0.95, 1.00, 1.05, 1.10)
-UNIT_BAR_TOP_FRACTION = 0.70      # only the bottom 30% of the screen is searched
-UNIT_CHECK_LOOKS = 3              # best of this many captures, 0.2s apart
+# Hotbar unit check (see the module docstring). Measured at 1600x900: the tags sit at y 766-769 and
+# score 0.84-0.89 at 0.80-0.85 of the sample's size; an empty bar gives 0.50 at most in that row.
+UNIT_TAG_MIN_CONFIDENCE = 0.72
+UNIT_TAG_SCALES = (0.80, 0.85, 0.90, 1.00)
+UNIT_TAG_ROW = (300, 755, 1300, 800)   # x0, y0, x1, y1 - stops above the "Payload Lvl" text (y 864)
+UNIT_SLOT_PITCH = 96                   # px from one card to the next
+UNIT_CHECK_LOOKS = 4              # captures at most, until two in a row agree
 # A reading this close to the line saves the frame (at most UNIT_CHECK_DEBUG_MAX per
 # session) so the threshold can be tuned from what the bot actually saw.
-UNIT_CHECK_DEBUG_ZONE = (0.55, 0.80)
+UNIT_CHECK_DEBUG_ZONE = (0.60, 0.80)
 UNIT_CHECK_DEBUG_MAX = 10
-# Units still in the hotbar before Start Game: the macro is replayed this many times at most.
+# Units still in the hotbar before Start Game: the macro is replayed this many times at most, and
+# only for as long as each replay places something.
 UNIT_REPLAYS_MAX = 2
 # Start Game: how long to wait for it before a run, and how many times it's clicked and checked.
 START_GAME_WAIT = 20.0
@@ -86,24 +86,53 @@ AUTO_START_WAIT = 40.0
 # Nothing at all seen for this long during a run: the middle of the screen is clicked once, which
 # picks an upgrade card if one is up that wasn't recognised. Again no sooner than this.
 QUIET_RESCUE_SECONDS = 180.0
+# Nothing recognised AND the wave / enemies / units counters not moving for this long: stuck. A long
+# wave keeps those counters moving, so it isn't mistaken for this.
+FROZEN_SECONDS = 480.0
+# A button that keeps being seen while no click on it works, for this long: stuck.
+REFUSED_SECONDS = 180.0
+HUD_REGION = (520, 18, 1080, 48)       # x0, y0, x1, y1 - the counters along the top
+HUD_TIME_X = (800, 935)                # the clock among them: it ticks regardless, so it's ignored
+HUD_MIN_CHANGED = 8                    # pixels of white text that must differ to count as moving
 
 
-def _unit_tag_confidence(screenshot):
-    """Best "Lvl" tag score in the bottom of the screen, over a few sizes."""
+def _px(value):
+    """Reference px -> pixels in the current screenshot."""
+    return int(round(value * config.render_scale()))
+
+
+def _count_unit_tags(screenshot):
+    """(cards still in the hotbar, best "Lvl" tag score) - one tag per card, in the tags' row only."""
     try:
         tag = _load_template(config.EXP_UNIT_LVL_TAG)
     except FileNotFoundError:
         print(f"[Expedition] Missing template {config.EXP_UNIT_LVL_TAG}.")
-        return 0.0
-    region = screenshot[int(screenshot.shape[0] * UNIT_BAR_TOP_FRACTION):]
-    best = 0.0
+        return 0, 0.0
+    x0, y0, x1, y1 = (_px(v) for v in UNIT_TAG_ROW)
+    row = screenshot[y0:y1, x0:x1]
+    best, counted = 0.0, 0
     for scale in UNIT_TAG_SCALES:
-        t = tag if scale == 1.0 else cv2.resize(
-            tag, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA)
-        if t.shape[0] > region.shape[0] or t.shape[1] > region.shape[1]:
+        t = tag if scale == 1.0 else cv2.resize(tag, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        if t.shape[0] > row.shape[0] or t.shape[1] > row.shape[1]:
             continue
-        best = max(best, float(cv2.minMaxLoc(cv2.matchTemplate(region, t, cv2.TM_CCOEFF_NORMED))[1]))
-    return best
+        columns = cv2.matchTemplate(row, t, cv2.TM_CCOEFF_NORMED).max(axis=0)
+        best = max(best, float(columns.max()))
+        found = 0
+        while columns.max() >= UNIT_TAG_MIN_CONFIDENCE:
+            found += 1
+            x = int(columns.argmax())
+            half = _px(UNIT_SLOT_PITCH * 0.6)
+            columns[max(0, x - half):x + half] = 0.0
+        counted = max(counted, found)
+    return counted, best
+
+
+def _hud_text(screenshot):
+    """The white text of the wave / enemies / units counters, as a mask without the clock."""
+    x0, y0, x1, y1 = (_px(v) for v in HUD_REGION)
+    mask = screenshot[y0:y1, x0:x1].min(axis=2) > 200
+    mask[:, _px(HUD_TIME_X[0]) - x0:_px(HUD_TIME_X[1]) - x0] = False
+    return mask
 
 
 def _halt(reason):
@@ -278,6 +307,9 @@ class ExpeditionRunner:
         # responds would otherwise be retried forever - see play_run().
         self._last_progress = time.time()
         self._last_rescue = time.time()
+        self._last_moving = time.time()      # last time the counters at the top changed
+        self._hud = None
+        self._refused_since = None           # since when a button has been up that no click works on
 
     def _phase(self, text, color="#4fc3f7"):
         if self.set_phase:
@@ -312,28 +344,27 @@ class ExpeditionRunner:
         return run_expedition_flow(self.expedition_key, self.difficulty)
 
     # --- units ---------------------------------------------------------------------
-    def _units_in_bar(self):
-        """True when at least one unit card is still in the hotbar."""
-        best, best_shot = 0.0, None
-        for look in range(UNIT_CHECK_LOOKS):
+    def _units_left(self):
+        """How many unit cards are still in the hotbar."""
+        # A card takes a moment to leave the bar after the last placement.
+        time.sleep(0.4 * config.SLOWNESS)
+        previous, count, best, shot = None, 0, 0.0, None
+        for _ in range(UNIT_CHECK_LOOKS):
             shot = capture_screen()
-            confidence = _unit_tag_confidence(shot)
-            if confidence > best:
-                best, best_shot = confidence, shot
-            if best >= UNIT_TAG_MIN_CONFIDENCE:
+            count, best = _count_unit_tags(shot)
+            if count == previous:
                 break
-            if look < UNIT_CHECK_LOOKS - 1:
-                time.sleep(0.2)
+            previous = count
+            time.sleep(0.3)
 
-        present = best >= UNIT_TAG_MIN_CONFIDENCE
-        print(f"[Expedition] Unit cards in the hotbar: {'yes' if present else 'no'} "
+        print(f"[Expedition] Unit cards in the hotbar: {count} "
               f"(Lvl tag confidence {best:.2f}, need {UNIT_TAG_MIN_CONFIDENCE:.2f}).")
         if (UNIT_CHECK_DEBUG_ZONE[0] <= best <= UNIT_CHECK_DEBUG_ZONE[1]
-                and self._unit_debug_saved < UNIT_CHECK_DEBUG_MAX and best_shot is not None):
+                and self._unit_debug_saved < UNIT_CHECK_DEBUG_MAX):
             self._unit_debug_saved += 1
-            path = health.save_debug_screenshot(f"expedition_unit_check_{best:.2f}", best_shot)
+            path = health.save_debug_screenshot(f"expedition_unit_check_{best:.2f}", shot)
             print(f"[Expedition] That reading is close to the line - saved the frame for tuning: {path}")
-        return present
+        return count
 
     def _play_unit_macro(self):
         """Plays the unit macro once. True / False / "RECONNECTED"."""
@@ -351,26 +382,30 @@ class ExpeditionRunner:
 
     def _ensure_units_placed(self):
         """
-        Before Start Game: no unit card may be left in the hotbar. Any that is gets the macro
-        replayed, up to UNIT_REPLAYS_MAX times; if some still can't be placed the run starts
-        anyway (with a screenshot), because standing here helps nothing.
+        Before Start Game: units still in the hotbar get the macro replayed, up to UNIT_REPLAYS_MAX
+        times. A replay that places nothing is the last one (no money, or the spot is taken: playing
+        the same clicks again changes nothing) and the run starts with the units it has.
         True / False / "RECONNECTED".
         """
-        for replay in range(UNIT_REPLAYS_MAX + 1):
+        left = self._units_left()
+        for replay in range(1, UNIT_REPLAYS_MAX + 1):
             if config.STOP_REQUESTED:
                 return False
-            if not self._units_in_bar():
+            if not left:
                 return True
-            if replay == UNIT_REPLAYS_MAX:
-                break
-            print(f"[Expedition] Units are still in the hotbar - replaying the macro "
-                  f"({replay + 1}/{UNIT_REPLAYS_MAX}).")
+            print(f"[Expedition] {left} unit card(s) still in the hotbar - replaying the macro "
+                  f"({replay}/{UNIT_REPLAYS_MAX}).")
             outcome = self._play_unit_macro()
             if outcome is not True:
                 return outcome
-        path = health.save_debug_screenshot("expedition_units_not_placed")
-        print(f"[Expedition] WARNING: some units are still in the hotbar after {UNIT_REPLAYS_MAX} replays "
-              f"(screen saved: {path}) - starting anyway.")
+            before, left = left, self._units_left()
+            if left >= before:
+                print("[Expedition] The replay placed nothing new - not repeating it.")
+                break
+        if left:
+            path = health.save_debug_screenshot("expedition_units_not_placed")
+            print(f"[Expedition] WARNING: {left} unit card(s) couldn't be placed (screen saved: {path}) - "
+                  f"starting anyway.")
         return True
 
     @staticmethod
@@ -383,7 +418,7 @@ class ExpeditionRunner:
     def _click_start_game(self, timeout):
         """
         Waits for Start Game and clicks it, checking each time that it went away and trying again
-        up to START_ROUNDS times. True / False / "RECONNECTED" / "TIMEOUT".
+        up to START_ROUNDS times. True / False / "RECONNECTED" / "TIMEOUT" (never seen) / "NOT_TAKEN".
         """
         result = poll_until([target(config.START_GAME_BTN, True, debug_label="start_game_btn")],
                             interval=0.5, label="expedition_start_game", timeout=timeout, stuck_timeout=None)
@@ -404,7 +439,7 @@ class ExpeditionRunner:
         path = health.save_debug_screenshot("expedition_start_not_taken")
         print(f"[Expedition] Start Game still won't take (screen saved: {path}) - carrying on, "
               f"the run loop presses it again whenever it sees it.")
-        return True
+        return "NOT_TAKEN"
 
     # --- pre-start -----------------------------------------------------------------
     def prepare_and_start(self):
@@ -485,7 +520,7 @@ class ExpeditionRunner:
                 path = health.save_debug_screenshot("expedition_no_start_game")
                 print(f"[Expedition] WARNING: Start Game never appeared (screen saved: {path}) - carrying on "
                       f"and watching the run; the run loop presses it if it shows up.")
-        else:
+        elif result is True:
             print("[Expedition] Start Game clicked.")
 
         SESSION.match_started()
@@ -594,9 +629,17 @@ class ExpeditionRunner:
     def _on_quiet_tick(self, screenshot):
         """
         poll_until custom_check. It only runs on a tick where no target matched - so no
-        Continue popup is up, and the next one seen is a new popup. Never ends the poll.
+        Continue popup is up, and the next one seen is a new popup. Ends the poll with "RESCUE"
+        (try a click in the middle) or "FROZEN" (stuck).
         """
         self._last_popup_kind = None
+        self._refused_since = None
+        now = time.time()
+        hud = _hud_text(screenshot)
+        if self._hud is None or self._hud.shape != hud.shape or (self._hud != hud).sum() >= HUD_MIN_CHANGED:
+            self._hud, self._last_moving = hud, now
+        if now - max(self._last_progress, self._last_moving) >= FROZEN_SECONDS:
+            return "FROZEN"
         # Quiet for a long while: a screen may be up that no picture here recognises (an upgrade
         # card pick that changed look). The middle of the screen picks a card and does nothing else.
         if time.time() - max(self._last_progress, self._last_rescue) >= QUIET_RESCUE_SECONDS:
@@ -608,7 +651,9 @@ class ExpeditionRunner:
         Runs until Repeat Stage is clicked. Returns "REPEAT" / False / "RECONNECTED".
         """
         self._phase("RUNNING EXPEDITION", "#2e7d32")
-        self._last_progress = time.time()
+        self._last_progress = self._last_moving = time.time()
+        self._hud = self._refused_since = None
+        seen_at, progress_then = None, 0.0      # when the last button was seen, and the progress so far
         targets = [
             target(config.EXP_SELECT_UPGRADE_TEXT, "UPGRADE"),
             target(config.EXP_CLOSE_BTN, "CLOSE"),
@@ -627,6 +672,17 @@ class ExpeditionRunner:
                       f"minutes - buttons keep being seen but no click takes. Stopping "
                       f"(screen saved: {path}).")
                 return _halt("STUCK - BUTTONS NOT RESPONDING")
+            if seen_at is not None:
+                # The last round saw a button. Did anything come of it?
+                if self._last_progress != progress_then:
+                    self._refused_since = None
+                elif self._refused_since is None:
+                    self._refused_since = seen_at
+                elif time.time() - self._refused_since > REFUSED_SECONDS:
+                    path = health.save_debug_screenshot("expedition_buttons_refused")
+                    print(f"[Expedition] A button has been up for {REFUSED_SECONDS / 60:.0f} minutes and no click "
+                          f"on it works (screen saved: {path}).")
+                    return _halt("STUCK - BUTTONS NOT RESPONDING")
             result = poll_until(targets, interval=1.0, label="expedition_run",
                                 stuck_timeout=config.EXPEDITION_STUCK_TIMEOUT,
                                 custom_check=self._on_quiet_tick, lobby_grace=8.0)
@@ -634,6 +690,13 @@ class ExpeditionRunner:
                 return result
             if result != "CONTINUE":
                 self._last_popup_kind = None  # a different screen: the old popup is gone
+            seen_at, progress_then = None if result == "RESCUE" else time.time(), self._last_progress
+
+            if result == "FROZEN":
+                path = health.save_debug_screenshot("expedition_frozen")
+                print(f"[Expedition] Nothing recognised and the wave/enemy counters haven't moved for "
+                      f"{FROZEN_SECONDS / 60:.0f} minutes (screen saved: {path}).")
+                return _halt("STUCK - EXPEDITION NOT MOVING")
 
             if result == "RESCUE":
                 self._last_rescue = time.time()
@@ -678,13 +741,16 @@ class ExpeditionRunner:
                 # A Start Game after the run began (a defense node): reaching it can
                 # remove placed units, which go back to the hotbar. Put them back
                 # before the wave starts - but only if there is anything to put back.
-                outcome = self._ensure_units_placed()
-                if outcome is not True:
-                    return outcome
+                # Not again while the same Start Game is up refusing clicks.
+                if self._refused_since is None:
+                    outcome = self._ensure_units_placed()
+                    if outcome is not True:
+                        return outcome
                 outcome = self._click_start_game(timeout=8.0)
                 if outcome in (False, "RECONNECTED"):
                     return outcome
-                self._last_progress = time.time()
+                if outcome != "NOT_TAKEN":
+                    self._last_progress = time.time()
                 self._phase("RUNNING EXPEDITION", "#2e7d32")
 
             elif result == "DEFEAT":

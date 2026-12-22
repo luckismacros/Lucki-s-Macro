@@ -739,6 +739,12 @@ ROBLOX_SEARCH_BAR = "assets/templates/Roblox/search.png"
 ROBLOX_PLAY_BTN = "assets/templates/Roblox/play.png"
 ROBLOX_GAME_SEARCH = "Anime Expeditions"
 ROBLOX_SEARCH_RESULT_POS = (168, 203)
+# The search page since December 2026: the first result is a big tile with its own Play bar right
+# under it, so there's no details page to open first. This is the middle of that tile.
+ROBLOX_SEARCH_TILE_POS = (400, 360)
+# Roblox's blue Play bar (BGR). Its width differs per page (551 px in the search results, 234 on a
+# game's own page), which a picture can't match, so it's found by colour and shape.
+ROBLOX_PLAY_BLUE = (255, 95, 51)
 RECONNECT_TRIES_BEFORE_REJOIN = 3
 # How long the game may take to load from Play to the lobby before the rejoin is retried.
 ROBLOX_REJOIN_LOAD_TIMEOUT = 240.0
@@ -833,10 +839,19 @@ GAMEMODES = {
     "expeditions": {"label": "Expeditions", "enabled": True},
     "portals":     {"label": "Portals",     "enabled": True},
     "bossrush":    {"label": "Boss Rush",   "enabled": True},
-    "monsterclash": {"label": "Monster Clash", "enabled": True},
+    "monsterclash": {"label": "Monster Clash", "enabled": True, "hidden": True},   # past event
     "events":      {"label": "Events",      "enabled": True},     # Halloween (modules/halloween.py)
     "others":      {"label": "Others",      "enabled": True},     # Gem Farm / Sharkfang / Sho (gem_farm.py, sharkfang.py, sho.py)
 }
+
+# Past events: everything about them stays in place, they just aren't offered in the app or on
+# Discord. To bring one back, take "hidden" off its line above, or its name out of this list.
+HIDDEN_FARMS = ("sharkfang",)      # farms inside the Others page
+
+
+def mode_hidden(key):
+    return bool(GAMEMODES.get(key, {}).get("hidden"))
+
 
 # How often to click Reconnect on the disconnect popup while waiting to get back in.
 RECONNECT_POLL_INTERVAL = 10.0

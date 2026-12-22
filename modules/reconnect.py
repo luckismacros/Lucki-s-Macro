@@ -5,6 +5,10 @@ Reconnecting drops you back at the lobby, not the match - the caller is responsi
 for redoing the full lobby navigation once handle_disconnect_if_present() returns True.
 """
 import time
+
+import cv2
+import numpy as np
+
 from vision import capture_screen, find_template
 from input_controller import click_at
 import input_controller
@@ -42,6 +46,76 @@ def _wait_click(template, label, timeout):
     return False
 
 
+def _find_play_bar(shot):
+    """
+    Roblox's blue Play bar with the white triangle in the middle, whatever its width: (x, y) in
+    reference px, or None. The topmost one, then the leftmost: the first search result's.
+    """
+    blue = cv2.inRange(shot, np.array([max(0, c - 14) for c in config.ROBLOX_PLAY_BLUE], np.uint8),
+                       np.array([min(255, c + 14) for c in config.ROBLOX_PLAY_BLUE], np.uint8))
+    scale = config.render_scale()
+    bars = []
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(blue)[2][1:]:
+        if w < 150 * scale or not 28 * scale <= h <= 70 * scale or area < 0.85 * w * h:
+            continue
+        cx, cy = int(x + w // 2), int(y + h // 2)
+        if shot[cy, cx].min() > 225:
+            bars.append((cy, cx))
+    if not bars:
+        return None
+    cy, cx = min(bars)
+    return config.to_reference(cx, cy)
+
+
+def _find_play(shot):
+    match = _find(shot, config.ROBLOX_PLAY_BTN)
+    return (match[0], match[1]) if match else _find_play_bar(shot)
+
+
+def _wait_play(timeout):
+    """Waits for Roblox's Play. Its (x, y), or None."""
+    deadline = time.time() + timeout
+    while time.time() < deadline and not config.STOP_REQUESTED:
+        spot = _find_play(capture_screen())
+        if spot:
+            return spot
+        time.sleep(1.0)
+    return None
+
+
+def _click_play():
+    """
+    With the search results up: presses Play for the first one. In today's layout Play is right
+    under the result; in the older one the result has to be opened first. True once it's pressed.
+    """
+    spot = _wait_play(8.0)
+    for x, y in (config.ROBLOX_SEARCH_RESULT_POS, config.ROBLOX_SEARCH_TILE_POS):
+        if spot or config.STOP_REQUESTED:
+            break
+        print(f"[Reconnect] No Play button in the results - opening the first one at ({x}, {y}).")
+        click_at(x, y)
+        time.sleep(3.0)
+        spot = _wait_play(15.0)
+    if not spot:
+        print("[Reconnect] Roblox's Play button wasn't found.")
+        return False
+    for attempt in range(1, 4):
+        if config.STOP_REQUESTED:
+            return False
+        print(f"[Reconnect] roblox_play: clicking at {spot} (try {attempt}/3).")
+        click_at(*spot)
+        # Play goes away once the game starts loading. Still there: the click didn't take.
+        deadline = time.time() + 12.0
+        while time.time() < deadline and not config.STOP_REQUESTED:
+            time.sleep(1.5)
+            again = _find_play(capture_screen())
+            if not again:
+                return True
+            spot = again
+    print("[Reconnect] Play is still on screen after 3 clicks - waiting for the game anyway.")
+    return True
+
+
 def rejoin_via_home(why="Reconnect isn't working"):
     """
     The way out when Reconnect doesn't work (the player's own recipe, 2026-10-08): Leave
@@ -68,11 +142,7 @@ def rejoin_via_home(why="Reconnect isn't working"):
     pydirectinput.press("enter")
     input_controller.mark_input()
     time.sleep(4.0)
-    x, y = config.ROBLOX_SEARCH_RESULT_POS
-    print(f"[Reconnect] Opening the first search result at ({x}, {y}).")
-    click_at(x, y)
-    time.sleep(3.0)
-    if not _wait_click(config.ROBLOX_PLAY_BTN, "roblox_play", 30.0):
+    if not _click_play():
         return False
 
     print("[Reconnect] Joining the game - waiting for the lobby...")
@@ -166,8 +236,13 @@ def leave_and_rejoin():
             return False, f"Couldn't leave the game with Esc, L, Enter (screen saved: {path})."
     if config.STOP_REQUESTED:
         return False, "Stopped."
-    if rejoin_via_home(why="Reset"):
-        return True, "Left and rejoined - back at the lobby."
+    for attempt in (1, 2):
+        if rejoin_via_home(why="Reset" if attempt == 1 else "Trying the rejoin again"):
+            return True, "Left and rejoined - back at the lobby."
+        if config.STOP_REQUESTED:
+            return False, "Stopped."
+        if not _at_roblox_home(capture_screen()):
+            break
     path = health.save_debug_screenshot("reset_rejoin_failed")
     return False, f"Left the game, but rejoining didn't finish (screen saved: {path})."
 

@@ -121,6 +121,26 @@ def _offer_data_from_old_version():
         print(f"[migrate] Couldn't bring data over from an older version: {type(e).__name__}: {e}")
 
 
+def _only_copy():
+    """False if the macro is already open and the player doesn't insist on a second one."""
+    from modules import single_instance
+    if single_instance.acquire():
+        return True
+    from PySide6.QtWidgets import QMessageBox
+    print("[app] Lucki's Macro is already open - not opening a second copy.")
+    box = QMessageBox()
+    box.setWindowTitle("Lucki's Macro is already open")
+    box.setIcon(QMessageBox.Information)
+    box.setText("Lucki's Macro is already open, or still loading.")
+    box.setInformativeText("Two copies click over each other in Roblox and both answer your Discord commands. "
+                           "Use the one that's open. If you can't see it, end it in Task Manager first.")
+    close = box.addButton("OK", QMessageBox.RejectRole)
+    anyway = box.addButton("Open anyway", QMessageBox.AcceptRole)
+    box.setDefaultButton(close)
+    box.exec()
+    return box.clickedButton() is anyway
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Lucki's Macro")
@@ -131,6 +151,9 @@ def main():
     font = QFont("Segoe UI")
     font.setPixelSize(13)
     app.setFont(font)
+
+    if not _only_copy():
+        return 0
 
     _offer_data_from_old_version()
 
