@@ -157,6 +157,31 @@ def find_card(shot, soul):
     return card if card and _colour_kind(shot, card[0], card[1]) == soul else None
 
 
+def read_badge(shot, card):
+    """The number in the corner of a soul's card ("20x"), or None. No need to open the card for it."""
+    strip = _crop(shot, card[0] - 72, card[1] - 78, card[0] + 25, card[1] - 45)
+    return read_route_label(strip, config.render_scale(), _soul_digits())[0]
+
+
+def find_upgrade(shot, soul):
+    """
+    This kind's upgrade card on the Pick Card screen, as (x, y, confidence), or None. "Sacrifice Upgrade" keeps
+    shifting between red and purple, so its picture can score too low: the card itself is found by colour then.
+    """
+    found = _find_in(config.FALCON_SOULS[soul]["upgrade"], config.FALCON_UPGRADE_AREA, shot)
+    if found or soul != "sacrifice":
+        return found
+    s = config.render_scale()
+    b, g, r = [c.astype(int) for c in cv2.split(_crop(shot, 150, 310, 1450, 430))]
+    red = ((r > 35) & (g * 3 < r) & (b < r * 1.6)).mean(axis=0) > 0.45
+    red = cv2.morphologyEx(red.astype(np.uint8).reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, int(60 * s) | 1), np.uint8))[0]
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], red, [0]))))
+    for start, end in zip(edges[::2], edges[1::2]):
+        if 170 * s <= end - start <= 290 * s:
+            return int(150 + (start + end) / 2 / s), 455, 0.5
+    return None
+
+
 def read_owned(shot):
     """The number on the item panel's "Owned ... 50x" row, or None."""
     row = _find(config.FALCON_OWNED, shot)
@@ -260,6 +285,9 @@ class FalconRunner:
         self._last_result = None
         self._counted = set()           # kinds read from the Items window in this run
         self._read = {}                 # the last number really read, by kind (_STATE also holds the +10 guesses)
+        self._since_check = 0           # matches played since the Items window was last read
+        self._check_now = True          # the count may be off: read it before the next match
+        self._auto_start = False        # the last match started by itself (the game's Auto Start)
         self._before_match = None       # (soul, count) read before the match that just ended
         self._no_gain = 0
         self._trust_guess = True        # leave for the NPC on the +10 guess, without reading the count first
@@ -367,6 +395,18 @@ class FalconRunner:
                 return
             if not card:
                 continue
+            last = None
+            for _ in range(4):
+                shot = capture_screen()
+                card = find_card(shot, soul) or card
+                number = read_badge(shot, card)
+                if number is not None and number == last:       # two looks that agree
+                    _STATE[soul] = self._read[soul] = number
+                    self._counted.add(soul)
+                    return
+                last = number
+                time.sleep(0.2)
+            # The corner can't be read: open the card, its "Owned" row has the number too.
             click_at(card[0], card[1])
             time.sleep(0.5)
             last = None
@@ -582,6 +622,7 @@ class FalconRunner:
             result = self._count_souls(self.souls)
             if result is not True:
                 return result
+            self._since_check, self._check_now = 0, not set(self.souls) <= self._counted
         if self._target() is None:
             result = self._npc_trip()
             return self._join() if result is True else result
@@ -653,11 +694,16 @@ class FalconRunner:
         farmed = self._before_match[0] if self._before_match else self._target()
         if farmed and farmed not in souls:
             souls.append(farmed)
-        result = self._count_souls(souls)
-        if result is not True:
-            return result
-        if not self._check_gain():
-            return False
+        if self._check_due(farmed) or len(souls) > (1 if farmed else 0):
+            result = self._count_souls(souls)
+            if result is not True:
+                return result
+            matches, self._since_check, self._check_now = self._since_check, 0, False
+            if not self._check_gain(matches):
+                return False
+        else:
+            left = config.FALCON_CHECK_EVERY - self._since_check
+            print(f"[{TAG}] About {self._progress()} - checking the Items window in {left} more match(es).")
         if self._target() is None:
             print(f"[{TAG}] Enough souls ({self._progress()}) - off to the Broken Falcon.")
             return "LOST"
@@ -671,30 +717,40 @@ class FalconRunner:
         SESSION.match_started()
         self._match_started_at = time.time()
         self._last_result = None
+        self._auto_start = running
         soul = self._target()
-        self._before_match = (soul, _STATE[soul]) if soul in self._counted else None
+        if self._before_match is None or self._before_match[0] != soul:
+            self._before_match = (soul, _STATE[soul]) if soul in self._counted else None
         print(f"[{TAG}] Playing for {_label(soul)}.")
         return True
 
-    def _check_gain(self):
-        """After a finished match: did its souls arrive? False only when the run has to stop."""
+    def _check_due(self, soul):
+        """Look in the Items window now? Every few matches, and always when close to enough or unsure."""
+        return (self._check_now or soul is None or soul not in self._counted or self._no_gain > 0
+                or self._since_check >= config.FALCON_CHECK_EVERY
+                or (_STATE[soul] or 0) >= config.FALCON_CHECK_ALWAYS_FROM)
+
+    def _check_gain(self, matches):
+        """After counting: did the last `matches` bring souls? False only when the run has to stop."""
         if not self._before_match:
             return True
         soul, before = self._before_match
         self._before_match = None
+        if not matches:
+            return True
         if _STATE[soul] is None or _STATE[soul] > before:
             self._no_gain = 0
             self._trust_guess = True
             self._quest_trips = 0
             return True
-        self._no_gain += 1
-        print(f"[{TAG}] The last match brought no {_label(soul)} ({self._no_gain} in a row).")
+        earlier, self._no_gain = self._no_gain, self._no_gain + matches
+        print(f"[{TAG}] No new {_label(soul)} from the last {self._no_gain} match(es).")
         if self._no_gain >= NO_GAIN_STOP:
             health.save_debug_screenshot("falcon_no_new_souls")
             print(f"[{TAG}] {self._no_gain} matches in a row without a new soul - stopping. The team may not last until "
                   f"the meter is full, or the upgrade cards aren't being picked.")
             return _halt("FALCON NO NEW SOULS")
-        if self._no_gain == NO_GAIN_REJOIN:
+        if earlier < NO_GAIN_REJOIN <= self._no_gain:
             print(f"[{TAG}] The Eclipse stage may have moved to another map - finding it again.")
             self._rejoin = True
         return True
@@ -705,10 +761,10 @@ class FalconRunner:
             seen_at[0] = None
             return False
         pick = soul
-        card = _find(config.FALCON_SOULS[soul]["upgrade"], shot)
+        card = find_upgrade(shot, soul)
         if not card:
             other = "redemption" if soul == "sacrifice" else "sacrifice"
-            card = _find(config.FALCON_SOULS[other]["upgrade"], shot)
+            card = find_upgrade(shot, other)
             if not card:
                 return False
             seen_at[0] = seen_at[0] or time.time()
@@ -718,16 +774,28 @@ class FalconRunner:
             print(f"[{TAG}] No {soul} card on offer (screen saved: {path}) - taking the other so the match goes on.")
             pick = other
         seen_at[0] = None
-        template = config.FALCON_SOULS[pick]["upgrade"]
-        card = settle_match(template, card, "falcon_card")
-        if not card:
-            return False
-        print(f"[{TAG}] Picking the {pick} upgrade at ({card[0]}, {card[1]}), confidence={card[2]:.2f}.")
-        if not click_until_gone(template, card, "falcon_card", attempts=2) and not config.STOP_REQUESTED:
-            # The card's own "Select Upgrade" bar, under it.
-            bars = card[1] + 165
-            print(f"[{TAG}] The card is still there - clicking its Select Upgrade bar.")
-            click_until_gone(template, card, "falcon_card_bar", attempts=2, point=(card[0], bars))
+        for _ in range(8):                       # the cards slide in: wait until this one holds still
+            time.sleep(0.15)
+            now = find_upgrade(capture_screen(), pick)
+            if config.STOP_REQUESTED or not now:
+                return False
+            still = abs(now[0] - card[0]) <= 6 and abs(now[1] - card[1]) <= 12
+            card = now
+            if still:
+                break
+        how = "by its colour" if card[2] == 0.5 else f"confidence={card[2]:.2f}"
+        print(f"[{TAG}] Picking the {pick} upgrade at ({card[0]}, {card[1]}), {how}.")
+        for attempt in range(4):
+            # Then the card's own "Select Upgrade" bar, under it.
+            click_at(card[0], card[1] if attempt < 2 else card[1] + 165)
+            deadline = time.time() + 1.5 * config.SLOWNESS
+            while time.time() < deadline and not config.STOP_REQUESTED:
+                time.sleep(0.25)
+                if not find_upgrade(capture_screen(), pick):
+                    return True
+            if config.STOP_REQUESTED:
+                return True
+            print(f"[{TAG}] The card is still there - clicking again.")
         return True
 
     def play_match(self):
@@ -795,13 +863,17 @@ class FalconRunner:
                             interval=1.0, label="falcon_match", stuck_timeout=None, custom_check=watch,
                             lobby_grace=8.0, game_results=False)
         if result in (False, "RECONNECTED"):
-            self._before_match = None
+            self._before_match, self._check_now = None, True
             return result
+        self._since_check += 1
         if result == "OFF_STAGE":
+            self._check_now = True
             path = health.save_debug_screenshot("falcon_off_stage")
             print(f"[{TAG}] The stage hasn't been on screen for {OFF_STAGE_LIMIT / 60:.0f} minutes (screen saved: {path}).")
             self._before_match = None
             return "RECONNECTED"
+        if result == "OVERDUE" or fullest[0] < METER_DONE:
+            self._check_now = True               # the meter wasn't seen getting far: this match may not have paid
         if result == "OVERDUE":
             path = health.save_debug_screenshot("falcon_match_overdue")
             print(f"[{TAG}] No end of match seen in {OVERDUE_SECONDS / 60:.0f} minutes (screen saved: {path}) - counting "
@@ -821,7 +893,7 @@ class FalconRunner:
             SESSION.victory()
             _STATE[soul] = (_STATE[soul] or 0) + config.FALCON_SOULS_PER_MATCH
             _save_state()
-            print(f"[{TAG}] Match done - {self._progress()} (checked in the Items window next).")
+            print(f"[{TAG}] Match done - about {self._progress()}.")
         return "ENDED"
 
     def _click_repeat(self, leave_if_refused=False):
@@ -850,7 +922,8 @@ class FalconRunner:
             path = health.save_debug_screenshot("falcon_no_repeat")
             print(f"[{TAG}] No Repeat Stage after the match (screen saved: {path}) - working out where we are.")
             return "LOST"
-        if self._target() is None and self._trust_guess:
+        # Only an estimate. Without Auto Start the next stage waits, so it's checked there first.
+        if self._target() is None and self._trust_guess and self._auto_start:
             # From here the small Play is one click away; from a running match it isn't.
             print(f"[{TAG}] That should be enough souls - off to the Broken Falcon.")
             self._before_match = None
@@ -1050,6 +1123,7 @@ class FalconRunner:
         _STATE[soul] = max(0, (_STATE[soul] or 0) - config.FALCON_SOULS_NEEDED)
         _save_state()
         self._read[soul] = _STATE[soul]
+        self._check_now = True
         self._counted.discard(soul)
         self._before_match = None
         SESSION.falcon_quest()

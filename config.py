@@ -1746,7 +1746,9 @@ FALCON_SOULS = {
                    "meter": f"{FALCON_DIR}/Meter_Redemption.png"},
 }
 FALCON_SOULS_NEEDED = 150
-FALCON_SOULS_PER_MATCH = 10
+FALCON_SOULS_PER_MATCH = 10                # usual pay, an estimate between two looks at the Items window
+FALCON_CHECK_EVERY = 3                     # matches between two looks...
+FALCON_CHECK_ALWAYS_FROM = 130             # ...and after every match from this many souls
 TEMPLATE_THRESHOLDS.update({
     FALCON_ECLIPSE_TAG: 0.80, FALCON_ECLIPSE_TAG_MID: 0.80, FALCON_STAGE_ICON: 0.80, FALCON_STAGE_NAME: 0.70, FALCON_CHANGE_MAP_BTN: 0.80,
     FALCON_INTERACT: 0.65, FALCON_RESTART_QUEST_BTN: 0.80, FALCON_SELECT_UPGRADE: 0.80, FALCON_OWNED: 0.80,
@@ -1763,6 +1765,7 @@ FALCON_PANEL_CLOSE = (1326, 167)           # the Items panel's X
 # and how far below a name's centre its meter is read.
 FALCON_NAME_AREA = (1200, 290, 1600, 480)  # the stage's name, on the right
 FALCON_CARDS_AREA = (150, 400, 1450, 850)  # the upgrade cards' Select Upgrade bars
+FALCON_UPGRADE_AREA = (150, 380, 1450, 560)  # "Sacrifice Upgrade" / "Redemption Upgrade" on the cards
 FALCON_METER_AREA = (440, 800, 1160, 900)
 FALCON_METER_LENGTH = 328
 FALCON_METER_DY = 12
