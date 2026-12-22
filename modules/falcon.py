@@ -341,7 +341,9 @@ class FalconRunner:
 
     def _count_one(self, soul):
         data = config.FALCON_SOULS[soul]
-        for attempt in (1, 2):
+        # Nothing found = none owned. Only souls already seen in this run get a second search, in case a
+        # letter got lost while typing.
+        for _ in range(2 if self._read.get(soul) else 1):
             # Keys typed into the game itself would be hotkeys: only ever with the window open.
             if not _panel_close(capture_screen()) or config.STOP_REQUESTED:
                 return
@@ -354,11 +356,15 @@ class FalconRunner:
             mark_input()
             type_text(data["search"], config.PORTAL_SEARCH_TYPE_DELAY)
             time.sleep(config.PORTAL_SEARCH_FILTER_DELAY)
-            card = None
+            card, looks = None, 0
             deadline = time.time() + 2.0
-            while not card and time.time() < deadline and not config.STOP_REQUESTED:
+            # Two looks at least: on a slow PC one can take longer than the whole wait.
+            while not card and (looks < 2 or time.time() < deadline) and not config.STOP_REQUESTED:
                 card = find_card(capture_screen(), soul)
+                looks += 1
                 time.sleep(0.2)
+            if config.STOP_REQUESTED:
+                return
             if not card:
                 continue
             click_at(card[0], card[1])
@@ -375,15 +381,13 @@ class FalconRunner:
             path = health.save_debug_screenshot("falcon_owned_unreadable")
             print(f"[{TAG}] Couldn't read how many {data['label']} there are (screen saved: {path}).")
             return
-        if not self._read.get(soul):
-            # Never seen there: there are none, whatever the +10 guesses or an old count say.
-            _STATE[soul] = self._read[soul] = 0
-            self._counted.add(soul)
-            print(f"[{TAG}] No {data['label']} in the Items window yet.")
-        else:
+        if self._read.get(soul):
             path = health.save_debug_screenshot(f"falcon_no_{soul}_card")
-            print(f"[{TAG}] {data['label']} not found in the Items window (screen saved: {path}) - keeping the last "
-                  f"known count, {_STATE[soul]}.")
+            print(f"[{TAG}] There were {self._read[soul]} {data['label']} before and none now (screen saved: {path}).")
+        # Whatever the +10 guesses or an old count say.
+        _STATE[soul] = self._read[soul] = 0
+        self._counted.add(soul)
+        print(f"[{TAG}] No {data['label']} in the Items window - counting 0.")
 
     # --- getting around ---------------------------------------------------------------------
     def _map_list_proof(self):
