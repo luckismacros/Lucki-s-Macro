@@ -82,13 +82,13 @@ RESTART_RESET_AFTER = 600
 
 # Stops that Never Stop deliberately does NOT restart after: hitting the defeat limit is
 # a choice made in Settings, not a problem to recover from.
-NEVER_STOP_EXEMPT_PREFIXES = ("TOO MANY DEFEATS",)
+NEVER_STOP_EXEMPT_PREFIXES = ("TOO MANY DEFEATS", crash_report.BLOCKED_REASON)
 
 # Expeditions: a stuck run leaves the server and starts over from the lobby, Never Stop on or off,
 # this many times in a row (a finished run starts the count again). Not for these stops, which
 # a new server doesn't change.
 EXPEDITION_RECOVERIES = 3
-EXPEDITION_NO_RECOVERY = ("TOO MANY DEFEATS", "UNIT MACRO MISSING", "ROBLOX CLOSED")
+EXPEDITION_NO_RECOVERY = ("TOO MANY DEFEATS", crash_report.BLOCKED_REASON, "UNIT MACRO MISSING", "ROBLOX CLOSED")
 
 # Never Stop's last resort: after this many restarts in a row without a healthy stretch in
 # between (RESTART_RESET_AFTER), the game itself is probably wedged in a way no restart from
@@ -133,6 +133,7 @@ def _autoplay_walk_preset_name(category_key):
 # Plain-language "what does this mean" for the stop reasons players actually see, so a
 # Discord message says more than a code like "MONSTER CLASH NAVIGATION FAILED".
 _STOP_EXPLANATIONS = (
+    (crash_report.BLOCKED_REASON, crash_report.BLOCKED_TEXT),
     ("CRASHED", "The macro hit an error in its own code - the crash message before this one has the details."),
     ("TOO MANY DEFEATS", "Lost too many matches in a row (the limit is in Settings) - the team or macro can't win this."),
     ("NO ROBLOX WINDOW", "Roblox wasn't running or couldn't be found - it may have crashed or closed."),
@@ -1844,7 +1845,8 @@ class BotEngine:
         self.log(f"ERROR: the bot crashed - {info['type']}: {info['message']}"
                  + (f" (at {info['where']})" if info["where"] else ""))
         if not self.user_stop_requested:
-            config.STUCK_DETECTED = f"CRASHED ({info['type']})"
+            config.STUCK_DETECTED = (crash_report.BLOCKED_REASON if crash_report.is_blocked(e)
+                                     else f"CRASHED ({info['type']})")
         try:
             shot_bytes = health.jpg_bytes()
         except Exception:

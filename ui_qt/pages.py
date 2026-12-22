@@ -208,8 +208,7 @@ class PresetPicker(StepCard):
         elif not actions:
             self.info.setText("Empty so far - press Record, then place your units in Roblox.")
         else:
-            steps = [s for s in preset_core.describe_steps(actions) if s["kind"] != "wait"]
-            text = f"{len(steps)} steps · {preset_core.timeline_length(actions):.0f} s"
+            text = f"{preset_core.steps_text(actions)} · {preset_core.timeline_length(actions):.0f} s"
             self.info.setText(text + (f" · {self.extra_info}" if self.extra_info else ""))
 
     def check(self):
@@ -222,8 +221,7 @@ class PresetPicker(StepCard):
         actions = preset_core.load_actions(loc, var, name)
         if not actions:
             return "bad", f"'{pretty(name)}' is empty"
-        steps = len([s for s in preset_core.describe_steps(actions) if s["kind"] != "wait"])
-        return "ok", f"{pretty(name)} · {steps} steps"
+        return "ok", f"{pretty(name)} · {preset_core.steps_text(actions)}"
 
     def set_recording(self, recording):
         self.record_btn.setText("Stop" if recording else "Record")

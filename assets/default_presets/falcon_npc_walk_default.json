@@ -1,0 +1,40 @@
+{
+    "location": "falcon",
+    "variant": "npc_walk",
+    "reference": [
+        1600,
+        900
+    ],
+    "actions": [
+        {
+            "time": 1.694145679473877,
+            "type": "keydown",
+            "key": "w"
+        },
+        {
+            "time": 2.1081979274749756,
+            "type": "keyup",
+            "key": "w"
+        },
+        {
+            "time": 2.6088595390319824,
+            "type": "keydown",
+            "key": "d"
+        },
+        {
+            "time": 4.375787734985352,
+            "type": "keyup",
+            "key": "d"
+        },
+        {
+            "time": 4.748479127883911,
+            "type": "keydown",
+            "key": "w"
+        },
+        {
+            "time": 5.296496868133545,
+            "type": "keyup",
+            "key": "w"
+        }
+    ]
+}

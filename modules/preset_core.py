@@ -230,6 +230,12 @@ def describe_steps(actions):
     return steps
 
 
+def steps_text(actions):
+    """"12 steps", or "walk" for a recording that only moves (those have no steps of their own)."""
+    n = len([s for s in describe_steps(actions) if s["kind"] != "wait"])
+    return "walk" if not n and has_movement(actions) else f"{n} steps"
+
+
 def timeline_length(actions):
     return max((float(a.get("time", 0.0)) for a in actions), default=0.0)
 

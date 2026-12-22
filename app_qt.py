@@ -54,12 +54,28 @@ _log_path = logger.install(_base_dir)
 # traceback printer to write to, so it vanished completely - not even a line in the
 # log file. From the outside that reads as "the macro randomly stopped" with nothing
 # to explain why. This makes sure one always lands in the log instead.
+_blocked_shown = False
+
+
+def _show_blocked(text):
+    """Once per session: a click that does nothing needs a reason on screen, not just in the log."""
+    global _blocked_shown
+    if _blocked_shown:
+        return
+    _blocked_shown = True
+    print(f"[blocked] {text}")
+    import ctypes
+    ctypes.windll.user32.MessageBoxW(None, text, "Lucki's Macro was blocked", 0x30 | 0x40000)
+
+
 def _log_uncaught_exception(exc_type, exc_value, exc_tb):
     import traceback
     print("[uncaught] " + "".join(traceback.format_exception(exc_type, exc_value, exc_tb)).rstrip())
     try:
         from modules import crash_report, notify
         info = crash_report.describe(exc_value)
+        if crash_report.is_blocked(exc_value):
+            _show_blocked(crash_report.BLOCKED_TEXT)
         notify.send(crash_report.format_for_discord(info) + "\n(in the app window - the run itself may carry on)",
                     category="problems", title=f"App error: {info['type']}", good=False,
                     fields=[("Last log lines", crash_report.last_lines_block(8), False)])

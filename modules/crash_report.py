@@ -48,6 +48,24 @@ def _path(name):
 
 # --- describing an exception -------------------------------------------------------------
 
+BLOCKED_REASON = "BLOCKED BY ANTIVIRUS"
+BLOCKED_TEXT = ("Windows stopped the macro from reading its own program file. That usually means Windows Security "
+                "(or another antivirus) flagged it while it was open. Nothing in the macro can fix that: look in Windows "
+                "Security > Protection history to see what it says about Lucki's Macro.exe.")
+
+
+def is_blocked(exc):
+    """
+    True when Windows refused to let the exe read ITSELF: the program loads its parts from the
+    exe as they're needed, so an antivirus flagging it mid-session shows up as this odd error
+    (Errno 22 on the exe's own path) at whatever is opened next.
+    """
+    if not isinstance(exc, OSError) or not getattr(sys, "frozen", False) or not isinstance(exc.filename, str):
+        return False
+    same = os.path.normcase(os.path.abspath(exc.filename)) == os.path.normcase(os.path.abspath(sys.executable))
+    return same and (exc.errno == 22 or getattr(exc, "winerror", None) in (225, 226))
+
+
 def describe(exc):
     """
     {"type", "message", "where", "code", "trace"} for an exception. "where" is the
@@ -64,7 +82,7 @@ def describe(exc):
     trace = [f"{_short(f.filename)}:{f.lineno} {f.name}()" for f in own[-6:]]
     return {
         "type": type(exc).__name__,
-        "message": str(exc) or "(no message)",
+        "message": BLOCKED_TEXT if is_blocked(exc) else str(exc) or "(no message)",
         "where": where,
         "code": code,
         "trace": trace,
