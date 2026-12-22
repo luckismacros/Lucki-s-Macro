@@ -67,7 +67,7 @@ METER_STARTED = 0.30
 METER_DONE = 0.65
 METER_EMPTY = 0.10
 # Only the other kind of upgrade card on offer for this long: it's taken, so the match can't hang on it.
-OTHER_CARD_AFTER = 20.0
+OTHER_CARD_AFTER = 8.0          # the game picks one by itself after about 25s
 # Matches in a row whose souls didn't go up: this many = find the Eclipse stage again (it may have
 # moved to another map), that many = stop.
 NO_GAIN_REJOIN = 2
@@ -175,6 +175,11 @@ def read_meter(shot, soul):
     # The names keep their place at each end of the meters - found elsewhere is something else.
     cx, cy = found[0], found[1]
     if abs(cx - (521 if left else 1066)) > 25:
+        return None
+    # While cards are up the whole screen is tinted and an empty meter looks lit. The names' black outline
+    # shows it: not black = can't be read now.
+    name = _crop(shot, cx - 30, cy - 9, cx + 30, cy + 9)
+    if name.size == 0 or int(name.max(axis=2).min()) > 30:
         return None
     s = config.render_scale()
     y = int((cy + config.FALCON_METER_DY) * s)
@@ -738,8 +743,8 @@ class FalconRunner:
 
         def watch(shot):
             now = time.time()
-            if self._pick_card(shot, soul, other_cards):
-                stage_seen[0] = time.time()
+            if self._pick_card(shot, soul, other_cards) or other_cards[0]:
+                stage_seen[0] = time.time()      # cards up: nothing else can be read behind them
                 return None
             start_up = _find(config.START_GAME_BTN, shot)
             gone_looks[0] = 0 if start_up else gone_looks[0] + 1
