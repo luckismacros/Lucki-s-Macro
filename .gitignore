@@ -38,6 +38,7 @@ design_mockup/
 
 # Per-install mode state (Sho photo count, Sharkfang bar position)
 sho_farm.json
+falcon_farm.json
 sharkfang_bar.json
 
 # Tester logs and loose screenshots

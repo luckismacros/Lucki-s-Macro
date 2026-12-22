@@ -31,7 +31,7 @@ because the updater compares versions.
 ## Check the zip
 
 The zip must contain the new assets and no user data: `settings.json`, `logs/`, `debug/`,
-`presets/` (other than `assets/default_presets`), `sho_farm.json`, `sharkfang_bar.json`,
+`presets/` (other than `assets/default_presets`), `sho_farm.json`, `falcon_farm.json`, `sharkfang_bar.json`,
 `stage_digits_learned/`.
 
 ## Things to expect

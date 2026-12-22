@@ -841,7 +841,7 @@ GAMEMODES = {
     "bossrush":    {"label": "Boss Rush",   "enabled": True},
     "monsterclash": {"label": "Monster Clash", "enabled": True, "hidden": True},   # past event
     "events":      {"label": "Events",      "enabled": True},     # Halloween (modules/halloween.py)
-    "others":      {"label": "Others",      "enabled": True},     # Gem Farm / Sharkfang / Sho (gem_farm.py, sharkfang.py, sho.py)
+    "others":      {"label": "Others",      "enabled": True},     # Gem Farm / Sharkfang / Sho / Falcon (gem_farm.py, sharkfang.py, sho.py, falcon.py)
 }
 
 # Past events: everything about them stays in place, they just aren't offered in the app or on
@@ -1720,6 +1720,55 @@ SHO_NPC_ATTEMPTS = 3
 SHO_NPC_PANEL_WAIT = 6.0
 # Trips to the NPC in a row that may fail before the run stops (the walk needs re-recording).
 SHO_TRIP_ATTEMPTS = 3
+
+# --- Broken Falcon Farm (Others page) ----------------------------------------------------
+# The Eclipse story stage farmed for Sacrificed / Redeemed Souls; 150 of a kind are handed in at
+# the Broken Falcon NPC on Crimson Shore Act 1. Crops rescaled 1600/1919 (originals kept locally in
+# Others/Falcon/_original_1919/). Buttons that look the same as Sho's reuse Sho's. See modules/falcon.py.
+FALCON_DIR = "assets/templates/Others/Falcon"
+FALCON_ECLIPSE_TAG = f"{FALCON_DIR}/Eclipse_Tag.png"          # the tag above the map's name (SHO_ECLIPSE_TAG_SMALL
+                                                             # is the smaller one, next to an Infernal tag)
+FALCON_ECLIPSE_TAG_MID = f"{FALCON_DIR}/Eclipse_Tag_Mid.png"  # the same tag on a card drawn a bit smaller
+FALCON_STAGE_ICON = f"{FALCON_DIR}/Eclipse_Stage.png"         # the moon tile at the top of the act list
+FALCON_STAGE_NAME = f"{FALCON_DIR}/Eclipsed_Infinite.png"     # "Eclipsed Infinite", the stage's name on the right
+FALCON_CHANGE_MAP_BTN = f"{FALCON_DIR}/Change_Map.png"
+FALCON_INTERACT = f"{FALCON_DIR}/Interact.png"                # the NPC's "E Interact" prompt
+FALCON_RESTART_QUEST_BTN = f"{FALCON_DIR}/Restart_Quest.png"
+FALCON_SELECT_UPGRADE = f"{FALCON_DIR}/Select_Upgrade.png"    # under every upgrade card
+FALCON_OWNED = f"{FALCON_DIR}/Owned.png"                      # the item panel's "Owned ... 50x" row
+# Everything that differs between the two kinds of soul.
+FALCON_SOULS = {
+    "sacrifice":  {"label": "Sacrificed Souls", "search": "sacri", "card": f"{FALCON_DIR}/Sacrificed_Soul.png",
+                   "flame": f"{FALCON_DIR}/Sacrifice_Flame.png", "upgrade": f"{FALCON_DIR}/Sacrifice_Upgrade.png",
+                   "meter": f"{FALCON_DIR}/Meter_Sacrifice.png"},
+    "redemption": {"label": "Redeemed Souls", "search": "redeem", "card": f"{FALCON_DIR}/Redeemed_Soul.png",
+                   "flame": f"{FALCON_DIR}/Redemption_Flame.png", "upgrade": f"{FALCON_DIR}/Redemption_Upgrade.png",
+                   "meter": f"{FALCON_DIR}/Meter_Redemption.png"},
+}
+FALCON_SOULS_NEEDED = 150
+FALCON_SOULS_PER_MATCH = 10
+TEMPLATE_THRESHOLDS.update({
+    FALCON_ECLIPSE_TAG: 0.80, FALCON_ECLIPSE_TAG_MID: 0.80, FALCON_STAGE_ICON: 0.80, FALCON_STAGE_NAME: 0.70, FALCON_CHANGE_MAP_BTN: 0.80,
+    FALCON_INTERACT: 0.65, FALCON_RESTART_QUEST_BTN: 0.80, FALCON_SELECT_UPGRADE: 0.80, FALCON_OWNED: 0.80,
+})
+for _soul in FALCON_SOULS.values():
+    TEMPLATE_THRESHOLDS.update({_soul["card"]: 0.70, _soul["flame"]: 0.80, _soul["upgrade"]: 0.65, _soul["meter"]: 0.60})
+# Reference px, measured on the player's screenshots.
+FALCON_NAME_DY = 30                        # Eclipse tag -> the map's name (as SHO_INFERNAL_NAME_DY)
+FALCON_BUTTON_DX = -73                     # the flame on the NPC's button -> that button's centre
+FALCON_BUTTON_PITCH = 213                  # Redemption button -> Sacrifice button
+FALCON_ITEMS_TAB = (363, 230)              # the Items panel's own "Items" tab
+FALCON_PANEL_CLOSE = (1326, 167)           # the Items panel's X
+# Where on the screen to look for these (a whole frame takes far longer). The meters' names, their length,
+# and how far below a name's centre its meter is read.
+FALCON_NAME_AREA = (1200, 290, 1600, 480)  # the stage's name, on the right
+FALCON_CARDS_AREA = (150, 400, 1450, 850)  # the upgrade cards' Select Upgrade bars
+FALCON_METER_AREA = (440, 800, 1160, 900)
+FALCON_METER_LENGTH = 328
+FALCON_METER_DY = 12
+# The walk from Crimson Shore's spawn to the NPC: presets/falcon_npc_walk_<name>.json.
+FALCON_PRESET_LOCATION = "falcon"
+FALCON_WALK_VARIANT = "npc_walk"
 
 # --- Halloween Event (Events page) ---------------------------------------------------------
 # LIMITED EVENT ("Ends Update 6") - when it ends, delete this block, modules/halloween.py,

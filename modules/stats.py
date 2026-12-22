@@ -62,6 +62,7 @@ class SessionStats:
         self.restarts = 0
         self.rifts = 0
         self.shos = 0
+        self.falcons = 0
         self._match_started_at = None
         self._match_durations = []
 
@@ -142,6 +143,10 @@ class SessionStats:
         """Sho Farm: 16 Torn Photos turned in for a Sho."""
         self.shos += 1
 
+    def falcon_quest(self):
+        """Broken Falcon Farm: 150 souls of a kind handed in."""
+        self.falcons += 1
+
     def restarted(self):
         """A Never Stop restart after the run stopped on its own."""
         self.restarts += 1
@@ -160,6 +165,8 @@ class SessionStats:
             parts.append(f"{self.rifts} rifts")
         if self.shos:
             parts.append(f"{self.shos} Sho")
+        if self.falcons:
+            parts.append(f"{self.falcons} Falcon quests")
         if self.disconnects:
             parts.append(f"{self.disconnects} reconnects")
         if self.restarts:
@@ -199,6 +206,8 @@ class SessionStats:
             fields.append(("Rifts", str(self.rifts)))
         if self.shos:
             fields.append(("Sho obtained", str(self.shos)))
+        if self.falcons:
+            fields.append(("Falcon quests", str(self.falcons)))
         if self.disconnects:
             fields.append(("Reconnects", str(self.disconnects)))
         if self.restarts:
@@ -228,6 +237,8 @@ class SessionStats:
             lines.append(f"  Rifts entered:       {self.rifts}")
         if self.shos:
             lines.append(f"  Sho obtained:        {self.shos}")
+        if self.falcons:
+            lines.append(f"  Falcon quests done:  {self.falcons}")
         if self.disconnects:
             lines.append(f"  Disconnects handled: {self.disconnects}")
         if self.restarts:

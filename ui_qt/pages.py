@@ -1331,7 +1331,7 @@ class MonsterClashPage(ModePage):
 
 class OthersPage(ModePage):
     """
-    Others, three farms:
+    Others, four farms:
       Gem Farm  - King's Tomb's Master stage on the game's Auto Play, repeated by the game's own
                   Auto Start + Auto Retry (100 gems every 40-50s) - modules/gem_farm.py.
       Sharkfang - the limited Tidal Siege event: fish, bin the junk, use the tooth in the storm,
@@ -1339,13 +1339,16 @@ class OthersPage(ModePage):
                   is over: hidden by config.HIDDEN_FARMS.
       Sho       - the Infernal story stage on Auto Play for Torn Photos, then the recorded walk to the
                   NPC on Flaming Monastery to turn 16 in for Sho - modules/sho.py.
+      Falcon    - the Eclipse story stage on Auto Play for Sacrificed / Redeemed Souls, then the recorded
+                  walk to the Broken Falcon on Crimson Shore to hand 150 in - modules/falcon.py.
     The Halloween Event is on the Events page.
     """
     key = "others"
-    _MODES = [("gem", "Gem Farm"), ("sharkfang", "Sharkfang"), ("sho", "Sho")]
+    _MODES = [("gem", "Gem Farm"), ("sharkfang", "Sharkfang"), ("sho", "Sho"), ("falcon", "Falcon")]
+    _FALCON_SOULS = [("sacrifice", "Sacrificed"), ("redemption", "Redeemed"), ("both", "Both")]
     runs_unit_hint = ("Gem Farm: each win is about 100 gems. "
                       + ("" if "sharkfang" in config.HIDDEN_FARMS else "Sharkfang: each Sharkfang obtained. ")
-                      + "Sho: each Infernal match.")
+                      + "Sho: each Infernal match. Falcon: each Eclipse match.")
 
     @classmethod
     def shown_modes(cls):
@@ -1418,6 +1421,21 @@ class OthersPage(ModePage):
             "hint", wrap=True))
         self.sho_card.set_done(True)
 
+        self.falcon_card = self.add_card(StepCard(2, "Broken Falcon"))
+        self.falcon_card.body.addWidget(label("The Eclipse story stage on the game's Auto Play, for souls. 10 a match, "
+                                              "150 of a kind finish the quest.", "muted", wrap=True))
+        self.falcon_card.body.addWidget(field("Souls to farm"))
+        self.falcon_souls = Segmented(self._FALCON_SOULS, "sacrifice")
+        self.falcon_souls.changed.connect(self.emit_changed)
+        self.falcon_card.body.addWidget(self.falcon_souls)
+        self.falcon_card.body.addWidget(label(
+            "Start the Falcon Questline yourself first. The macro counts your souls in the Items window, plays the "
+            "map with the Eclipse tag and picks the upgrade cards of your kind. At 150 it goes to Crimson Shore Act 1, "
+            "walks to the Broken Falcon with your recording below, hands them in, restarts the quest and farms again. "
+            "Both: 150 Sacrificed, then 150 Redeemed, then one trip. Auto Start and Auto Retry can be on or off; with "
+            "Auto Retry off, leaving for the NPC is quicker.", "hint", wrap=True))
+        self.falcon_card.set_done(True)
+
         self.walk_picker = self.add_card(PresetPicker(host, 3, "Walk to the NPC", self._walk_slot,
                                                        allow_auto=False, trailing_text="walk only"))
         self.walk_picker.body.addWidget(label(
@@ -1425,14 +1443,36 @@ class OthersPage(ModePage):
             "Fix camera first, then Record (F8), walk with W/A/S/D until you're right next to the NPC, F8 again. "
             "Don't press E - the macro does that.", "hint", wrap=True))
         self.walk_picker.changed.connect(self.emit_changed)
+
+        # Its own picker: each farm keeps its own chosen walk.
+        self.falcon_walk = self.add_card(PresetPicker(host, 3, "Walk to the Broken Falcon", self._falcon_walk_slot,
+                                                      allow_auto=False, trailing_text="walk only"))
+        self.falcon_walk.body.addWidget(label(
+            "Record it on Crimson Shore Act 1, from where the stage spawns you, before pressing Start Game: "
+            "Fix camera first, then Record (F8), walk with W/A/S/D until the Broken Falcon shows \"E Interact\", F8 "
+            "again. Don't press E - the macro does that.", "hint", wrap=True))
+        self.falcon_walk.changed.connect(self.emit_changed)
         self.finish()
         self._on_mode()
 
     def _walk_slot(self):
         return config.SHO_PRESET_LOCATION, config.SHO_WALK_VARIANT
 
+    def _falcon_walk_slot(self):
+        return config.FALCON_PRESET_LOCATION, config.FALCON_WALK_VARIANT
+
+    def _falcon_kinds(self):
+        value = self.falcon_souls.value()
+        return tuple(config.FALCON_SOULS) if value == "both" else (value,)
+
     def on_shown(self):
         self.walk_picker.refresh_list(force=True)
+        self.falcon_walk.refresh_list(force=True)
+        self._sync_recorder()
+
+    def _sync_recorder(self):
+        """F8 records into the picker synced last: the one on screen."""
+        (self.falcon_walk if self.mode.value() == "falcon" else self.walk_picker).sync_recorder()
 
     def _on_mode(self, *_):
         mode = self.mode.value()
@@ -1440,6 +1480,9 @@ class OthersPage(ModePage):
         self.shark_card.setVisible(mode == "sharkfang")
         self.sho_card.setVisible(mode == "sho")
         self.walk_picker.setVisible(mode == "sho")
+        self.falcon_card.setVisible(mode == "falcon")
+        self.falcon_walk.setVisible(mode == "falcon")
+        self._sync_recorder()
         self.emit_changed()
 
     def _locate_fish_spot(self):
@@ -1453,6 +1496,8 @@ class OthersPage(ModePage):
     def checks(self):
         if self.mode.value() == "sho":
             return [("Units", "ok", "the game's Auto Play"), ("NPC walk", *self.walk_picker.check())]
+        if self.mode.value() == "falcon":
+            return [("Units", "ok", "the game's Auto Play"), ("NPC walk", *self.falcon_walk.check())]
         if self.mode.value() != "sharkfang":
             return [("Units", "ok", "the game's Auto Play")]
         walk_recorded = any(os.path.exists(preset_core.preset_path(config.PORTAL_PRESET_LOCATION,
@@ -1463,6 +1508,17 @@ class OthersPage(ModePage):
                  "Summer portal's walk" if walk_recorded else "record it on Portals › Summer")]
 
     def run_spec(self):
+        if self.mode.value() == "falcon":
+            name = self.falcon_walk.recording_name()
+            if not name:
+                raise ValueError("Record the walk to the Broken Falcon first: click New on it, then Record (F8) in "
+                                 "Roblox.")
+            if not preset_core.load_actions(*self.falcon_walk.slot(), name):
+                raise ValueError(f"The walk to the Broken Falcon '{pretty(name)}' has no steps yet. Press Record (F8) "
+                                 f"in Roblox first.")
+            return "run_falcon", (self._falcon_kinds(), name), [
+                ("Gamemode", "Broken Falcon Farm"), ("Stage", "Eclipse story stage"),
+                ("Souls", dict(self._FALCON_SOULS)[self.falcon_souls.value()]), ("NPC walk", name)]
         if self.mode.value() == "sho":
             name = self.walk_picker.recording_name()
             if not name:
@@ -1480,6 +1536,9 @@ class OthersPage(ModePage):
         return "run_gem_farm", (), [("Gamemode", "Gem Farm"), ("Stage", "King's Tomb - Master")]
 
     def summary(self):
+        if self.mode.value() == "falcon":
+            return (f"Broken Falcon - {dict(self._FALCON_SOULS)[self.falcon_souls.value()]} souls, NPC walk "
+                    f"'{pretty(self.falcon_walk.recording_name())}'")
         if self.mode.value() == "sho":
             return f"Sho - Infernal stage, NPC walk '{pretty(self.walk_picker.recording_name())}'"
         if self.mode.value() == "sharkfang":
@@ -1488,11 +1547,16 @@ class OthersPage(ModePage):
 
     def state(self):
         return {"mode": self.mode.value(), "rod": self.rod.isChecked(),
-                "fish": [self.fish_x.value(), self.fish_y.value()], "walk": self.walk_picker.state()}
+                "fish": [self.fish_x.value(), self.fish_y.value()], "walk": self.walk_picker.state(),
+                "falcon_souls": self.falcon_souls.value(), "falcon_walk": self.falcon_walk.state()}
 
     def restore(self, data):
         if "walk" in data:
             self.walk_picker.restore(data["walk"])
+        if "falcon_walk" in data:
+            self.falcon_walk.restore(data["falcon_walk"])
+        if data.get("falcon_souls") in dict(self._FALCON_SOULS):
+            self.falcon_souls.set_value(data["falcon_souls"], animate=False)
         # Halloween saved here before the Events page existed: that moved there.
         if data.get("mode") in dict(self.shown_modes()):
             self.mode.set_value(data["mode"], animate=False)

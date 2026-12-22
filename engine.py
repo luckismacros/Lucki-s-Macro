@@ -1746,6 +1746,9 @@ class BotEngine:
                         self.log("Disconnected before the match started - reconnected. Rejoining...")
                         need_nav = True
                         continue
+                    if result == "LOST":            # Falcon: enough souls, or the stage to be found again
+                        need_nav = True
+                        continue
                     if not result:
                         _mark_failure(f"{_label.upper()} START FAILED")
                         return
@@ -1945,6 +1948,22 @@ class BotEngine:
             _intro=f"Sho Farm - the Infernal story stage on Auto Play; after {config.SHO_PHOTOS_NEEDED} Torn Photos "
                    f"(or the limit warning on the reward) it walks to the NPC on Flaming Monastery with "
                    f"'{walk_preset_name}' and turns them in. The game's Auto Start and Auto Retry must be OFF.")
+
+    def run_falcon(self, souls, walk_preset_name):
+        """
+        Broken Falcon Farm (Others page): the Eclipse story stage on Auto Play for Sacrificed and/or
+        Redeemed Souls, then the walk to the NPC on Crimson Shore to hand 150 of a kind in - the shared
+        runner loop with modules/falcon.py's runner.
+        """
+        from modules.falcon import FalconRunner
+        kinds = " and ".join(config.FALCON_SOULS[s]["label"] for s in souls)
+        return self.run_monster_clash(
+            "farm", None, _label="Broken Falcon",
+            _runner_factory=lambda sp: FalconRunner(souls, walk_preset_name, set_phase=sp),
+            _intro=f"Broken Falcon Farm - the Eclipse stage on Auto Play for {kinds}; at "
+                   f"{config.FALCON_SOULS_NEEDED} it walks to the Broken Falcon on Crimson Shore with "
+                   f"'{walk_preset_name}', hands them in and restarts the quest. Works with the game's Auto Start / "
+                   f"Auto Retry on or off.")
 
     def run_halloween(self, boss_heat=5, auto_buy=True):
         """
