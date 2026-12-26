@@ -809,6 +809,9 @@ BACK_BTN = "assets/templates/back.png"
 # were added to its own checks. See engine.BotEngine._reenter_portal().
 BACK_TO_LOBBY_BTN = "assets/templates/back_to_lobby.png"
 RETURN_TO_LOBBY_BTN = "assets/templates/return_to_lobby.png"
+# The red Return to Lobby on "Exit Confirmation", which the top bar's door (BACK_TO_LOBBY_BTN is
+# that door's icon) opens in any stage. The one above doesn't match it: 0.31 (live 2026-12-26).
+EXIT_CONFIRM_BTN = "assets/templates/exit_confirm.png"
 
 # "View Party" - one of the buttons on a challenge's own victory screen (alongside
 # Repeat Stage / Select Portal / Leave, depending on gamemode). Confirmed live: this
@@ -1783,7 +1786,7 @@ RIFT_STAGE_TAG = f"{RIFT_DIR}/Stage_Tag.png"              # the blue "Rift" befo
 RIFT_STAGE_NAME_END = f"{RIFT_DIR}/Stage_Name_End.png"    # "- Rift" after it
 # Nothing on 29 other game screens tops 0.60 (prompt) or 0.48 (stage).
 TEMPLATE_THRESHOLDS.update({RIFT_JOIN_PROMPT: 0.72, RIFT_STAGE_TAG: 0.68, RIFT_STAGE_NAME_END: 0.68})
-TOP_BAR_DOOR_DX = 32                       # in-match gear -> the door right of it
+TOP_BAR_DOOR_POS = (270, 35)               # the door in the top bar: asks "Return to Lobby", in any stage
 # The walk from the lobby's spawn to the rift: presets/rift_lobby_walk_<name>.json.
 RIFT_PRESET_LOCATION = "rift"
 RIFT_WALK_VARIANT = "lobby_walk"

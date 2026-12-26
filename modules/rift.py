@@ -1,8 +1,8 @@
 # modules/rift.py
 """
 The hourly Rift. It opens in the lobby on the hour (Join Rift prompt, press E, Start) and can be
-played twice before the next one. Losing is normal, so results are never judged: Repeat Stage is
-clicked until the game stops taking it, which is how "no rifts left this hour" looks.
+played twice before the next one, starting no later than X:15. Losing is normal, so results are never
+judged. After two rifts, past X:15, or when Repeat Stage does nothing, it is back to the lobby.
 
 Two ways in, both through visit():
   - Rift page, "Do the rifts every hour": engine.BotEngine interrupts the run at X:59:30, calls
@@ -29,13 +29,16 @@ TAG = "Rift"
 HOUR = 3600
 LEAVE_BEFORE = 30           # seconds before the hour the run is interrupted
 LATE_LIMIT = 180            # a rift this long after the hour is still worth going for
+RIFTS_PER_HOUR = 2
+OPEN_FOR = 15 * 60          # the game starts no rift later than this after the hour
 VISIT_LIMIT = 55 * 60       # out of the rift by then: the next one is about to open
 WALKS = 3
 PROMPT_WAIT = 12.0          # at the end of the walk, for the prompt
 STAGE_WAIT = 120.0
 NOT_STARTED_LOOKS = 4       # stage up without a Start Game this many looks in a row = already running
 NO_REPEAT_WAIT = 20.0       # end screen up, but no Repeat Stage on it
-REFUSED_CLICKS = 4
+REFUSED_CLICKS = 3
+NEXT_START_AFTER = 45.0     # Start Game again this long after it was pressed = the next rift
 TOO_SHORT = 20.0            # an end screen this soon after Repeat Stage is the old one, not a new match
 
 
@@ -86,12 +89,16 @@ class RiftRunner:
         joined_before = inside
         while not config.STOP_REQUESTED and time.time() < end_by:
             if not inside:
+                if time.time() >= hour + OPEN_FOR or self.played >= RIFTS_PER_HOUR:
+                    print(f"[{TAG}] {'Both rifts are done' if self.played >= RIFTS_PER_HOUR else 'It is past X:15'} - "
+                          f"no rift to join until the next hour.")
+                    break
                 result = self._join(hour, walks=1 if joined_before else WALKS)
                 if result == "RECONNECTED":
                     continue
                 if not result:
                     break
-            result = self._play_all(end_by, fresh=not inside, limit_reached=limit_reached)
+            result = self._play_all(hour, end_by, fresh=not inside, limit_reached=limit_reached)
             joined_before, inside = True, False
             if result != "RECONNECTED":
                 break
@@ -109,14 +116,10 @@ class RiftRunner:
         shot = capture_screen()
         if at_lobby(shot):
             return True
-        if not _ended(shot):
-            # A running match has no way out through the end screen: the door in the top bar, right of
-            # the gear. Its confirmation (Return to Lobby) is handled by return_to_lobby().
-            gear = _find(config.SHARKFANG_SETTINGS_BTN, shot)
-            if gear:
-                print(f"[{TAG}] Leaving the stage through the door in the top bar.")
-                click_at(gear[0] + config.TOP_BAR_DOOR_DX, gear[1])
-                time.sleep(1.5)
+        if self._leave_by_door(shot):
+            return True
+        if config.STOP_REQUESTED:
+            return False
         if return_to_lobby(timeout=30.0 * min(2.0, config.SLOWNESS)):
             return True
         if config.STOP_REQUESTED:
@@ -127,6 +130,40 @@ class RiftRunner:
         if ok:
             restore_window()
         return ok
+
+    def _leave_by_door(self, shot):
+        """
+        The door in the top bar, then Return to Lobby: the way out of any stage, from a running match
+        and from the end screen alike. True once in the lobby, False to try the usual ways instead.
+        """
+        from modules.lobby import at_lobby
+        on_stage = _ended(shot) or any(_find(t, shot) for t in (config.BACK_TO_LOBBY_BTN, config.AUTOPLAY_ON_BTN,
+                                                               config.AUTOPLAY_OFF_BTN, config.EXIT_CONFIRM_BTN))
+        if not on_stage:
+            return False
+        for _ in range(2):
+            confirm = _find(config.EXIT_CONFIRM_BTN)
+            if not confirm:
+                print(f"[{TAG}] Leaving the stage through the door in the top bar.")
+                door = _find(config.BACK_TO_LOBBY_BTN)
+                click_at(*(door[:2] if door else config.TOP_BAR_DOOR_POS))
+                seen = poll_until([target(config.EXIT_CONFIRM_BTN, True, debug_label="return_to_lobby")],
+                                  interval=0.7, label="rift_leave", timeout=5.0, stuck_timeout=None, anti_idle=False,
+                                  game_results=False)
+                if seen in (False, "RECONNECTED"):
+                    return bool(seen)
+                confirm = _find(config.EXIT_CONFIRM_BTN)
+            if confirm and click_until_gone(config.EXIT_CONFIRM_BTN, confirm, "rift_leave"):
+                seen = poll_until([], interval=1.0, label="rift_to_lobby", timeout=45.0, stuck_timeout=None,
+                                  anti_idle=False, game_results=False,
+                                  custom_check=lambda s: "LOBBY" if at_lobby(s) else None)
+                if seen in ("LOBBY", "RECONNECTED"):
+                    print(f"[{TAG}] Back at the lobby.")
+                    return True
+                return False
+            if config.STOP_REQUESTED:
+                return False
+        return False
 
     def wait_until(self, when, why):
         """Sits in the lobby until `when`. True / False / "RECONNECTED"."""
@@ -251,8 +288,8 @@ class RiftRunner:
                           label="rift_stage", timeout=STAGE_WAIT, stuck_timeout=None, custom_check=check,
                           lobby_grace=30.0)
 
-    def _play_all(self, end_by, fresh, limit_reached=None):
-        """Every match until Repeat Stage is refused. "DONE" / False / "RECONNECTED"."""
+    def _play_all(self, hour, end_by, fresh, limit_reached=None):
+        """Every rift this hour still allows. "DONE" / False / "RECONNECTED"."""
         if fresh:
             self._phase("WAITING FOR THE RIFT STAGE")
             state = self._wait_stage()
@@ -288,6 +325,10 @@ class RiftRunner:
                 self._count(result)
                 if limit_reached and limit_reached():
                     return "DONE"
+            if self.played >= RIFTS_PER_HOUR or time.time() >= hour + OPEN_FOR:
+                print(f"[{TAG}] {'Both rifts are done' if self.played >= RIFTS_PER_HOUR else 'It is past X:15'} - "
+                      f"nothing to repeat until the next hour.")
+                return "DONE"
             again = self._repeat()
             if again != "AGAIN":
                 return again
@@ -311,6 +352,7 @@ class RiftRunner:
     def _wait_end(self, end_by):
         """"VICTORY" / "DEFEAT" / "SCREEN" / "TIME_UP" / False / "RECONNECTED"."""
         pressed = [0.0]
+        started = [0.0]              # when this rift's Start Game was pressed
 
         def check(shot):
             if _any_up(_REPEATS, shot):
@@ -319,7 +361,14 @@ class RiftRunner:
                 return "TIME_UP"
             if time.time() - pressed[0] >= 5.0 and _find(config.START_GAME_BTN, shot):
                 pressed[0] = time.time()
-                click_start_game()
+                if started[0] and pressed[0] - started[0] >= NEXT_START_AFTER:
+                    # The end screen went by between two looks and the stage was started over.
+                    print(f"[{TAG}] Start Game is back - that rift ended without its end screen being seen.")
+                    self._count(None)
+                    self._match_begins()
+                    started[0] = 0.0
+                if click_start_game() and not started[0]:
+                    started[0] = time.time()
             return None
         return poll_until([target(config.VICTORY_TEXT, "VICTORY", debug_label="victory"),
                            target(config.DEFEAT_TEXT, "DEFEAT", debug_label="defeat")],
@@ -328,7 +377,7 @@ class RiftRunner:
     def _repeat(self):
         """After a match: "AGAIN" / "DONE" (Repeat Stage gone or refused) / False / "RECONNECTED"."""
         self._phase("REPEATING THE RIFT")
-        for look in (1, 2):
+        for _ in (1, 2):                             # twice only if the button is gone when looked at again
             seen = poll_until([target(t, "REPEAT") for t in _REPEATS], interval=1.0, label="rift_repeat",
                               timeout=NO_REPEAT_WAIT, stuck_timeout=None, lobby_grace=15.0,
                               custom_check=lambda shot: "NEXT" if not _ended(shot) and (
@@ -350,7 +399,7 @@ class RiftRunner:
                 return "AGAIN" if not config.STOP_REQUESTED else False
             if config.STOP_REQUESTED:
                 return False
-            time.sleep(4.0)                          # once more before believing it
+            break
         print(f"[{TAG}] Repeat Stage doesn't do anything any more - no rifts left this hour.")
         return "DONE"
 
@@ -371,7 +420,7 @@ class RiftRunner:
                     return True
                 continue
             icon = _find(config.SHARKFANG_RESTART_BTN, shot)
-            gear = None if icon else _find(config.SHARKFANG_SETTINGS_BTN, shot)
+            gear = None if icon else _find(config.SETTINGS_BTN, shot) or _find(config.SHARKFANG_SETTINGS_BTN, shot)
             if icon or gear:
                 click_at(*(icon or gear)[:2])
             time.sleep(1.2)
