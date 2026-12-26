@@ -53,7 +53,7 @@ from modules.polling import leave_for_new_server
 from modules.bossrush import BossRushRunner
 from modules.monster_clash import MonsterClashRunner, reset_rift_state
 from modules.stats import SESSION
-from modules import health, notify, lobby
+from modules import health, notify, lobby, rift
 from modules.fishing import start_fishing
 from modules import preset_core
 from modules import crash_report
@@ -78,6 +78,8 @@ RESTART_MAX_DELAY = 300
 # restart_reason of a run the player paused (see BotEngine.pause) - not a problem, never
 # counted or reported as a restart.
 PAUSED_REASON = "PAUSED"
+# restart_reason of a run interrupted for the hourly rift (see BotEngine._do_rift) - same idea.
+RIFT_REASON = "RIFT TIME"
 RESTART_RESET_AFTER = 600
 
 # Stops that Never Stop deliberately does NOT restart after: hitting the defeat limit is
@@ -184,6 +186,13 @@ class BotEngine:
         self.paused = False
         self._pause_pending = False
         self.pause_reached = False
+        # Hourly rift (Rift page): _rift_clock() stops the current step at X:59:30 the way Pause does,
+        # _supervised_run() does the rift and then runs the mode again. _rift_pending = the hour it is
+        # stopping for; _rift_done = the last hour dealt with; _rift_active = in a rift (or run_rift).
+        self._rift_pending = None
+        self._rift_done = None
+        self._rift_active = False
+        self._run_token = None
 
     # --- thin passthroughs, so the extracted method bodies below read exactly as
     # they did as BotGUI methods (self.log(...), self.set_phase(...)) -----------
@@ -215,6 +224,7 @@ class BotEngine:
         self.user_stop_requested = False
         self.restart_pending = False
         self.paused = self._pause_pending = self.pause_reached = False
+        self._rift_pending, self._rift_done, self._rift_active = None, None, False
         self.apply_run_behavior_settings()
         SESSION.start()
         self._nav_failures = 0
@@ -242,6 +252,112 @@ class BotEngine:
 
         self.bot_thread = threading.Thread(target=self._supervised_run, args=(target, args), daemon=True)
         self.bot_thread.start()
+        self._run_token = token = object()
+        threading.Thread(target=self._rift_clock, args=(token,), daemon=True).start()
+
+    # --- the hourly rift ---------------------------------------------------------------------
+    def _rift_walk(self):
+        """The walk to use if the hourly rift is on and recorded, else None."""
+        options = getattr(self.ui, "rift_options", None)
+        try:
+            hourly, walk = options() if options else (False, None)
+        except Exception as e:
+            print(f"[Rift] Couldn't read the Rift page's settings: {e}")
+            return None
+        return walk if hourly and walk else None
+
+    def _rift_due(self):
+        hour = rift.slot(time.time())
+        return hour if hour and hour != self._rift_done and not self._rift_active and self._rift_walk() else None
+
+    def _rift_clock(self, token):
+        """Interrupts the run when the rift is about to open. One thread per run, ends with it."""
+        while self.running and self._run_token is token:
+            time.sleep(1.0)
+            if (self.paused or self._pause_pending or self.user_stop_requested or self._rift_pending
+                    or self.restart_pending or config.STOP_REQUESTED):
+                continue             # _supervised_run() looks again before the mode's next go
+            hour = self._rift_due()
+            if hour and self.running and self._run_token is token:
+                self._rift_pending = hour
+                config.STOP_REQUESTED = True
+                self.log("The rift opens on the hour - leaving this for now. It carries on after the rifts.")
+
+    def _do_rift(self, hour):
+        """
+        In _supervised_run: this hour's rifts, then True to carry on with the mode (whatever happened in
+        the rift), or False if the player pressed Stop (the run is ended then).
+        """
+        self._rift_pending, self._rift_done, self._rift_active = None, hour, True
+        walk = self._rift_walk()
+        try:
+            while walk:
+                config.STOP_REQUESTED = False
+                config.STUCK_DETECTED = None
+                if self.user_stop_requested or self.paused:       # pressed in that very moment
+                    config.STOP_REQUESTED = True
+                played = 0
+                try:
+                    if not config.STOP_REQUESTED and self.ui.focus_and_pin():
+                        self.ui.calibrate_ui_scale(capture_screen())
+                        played = rift.RiftRunner(walk, set_phase=self.set_phase).visit(hour)
+                except Exception as e:
+                    import traceback
+                    print("[crash] " + "".join(traceback.format_exception(type(e), e, e.__traceback__)).rstrip())
+                    self.log(f"The rift hit an error ({type(e).__name__}: {e}) - skipping it this hour.")
+                if self.user_stop_requested:
+                    config.STOP_REQUESTED = True
+                    self.paused = self._pause_pending = False
+                    self._cleanup()
+                    return False
+                if self.paused:
+                    self._pause_pending = False
+                    if not self._wait_while_paused():
+                        return False
+                    if rift.on_rift_stage(capture_screen()) or time.time() < hour + rift.LATE_LIMIT:
+                        continue
+                    break
+                if config.STUCK_DETECTED:
+                    self.log(f"The rift stopped early ({config.STUCK_DETECTED}).")
+                self.log(f"Rifts done: {played} this hour. Going back to the run." if played
+                         else "No rift played this hour. Going back to the run.")
+                break
+        finally:
+            self._rift_active = False
+        config.STOP_REQUESTED = self.user_stop_requested or self.paused
+        config.STUCK_DETECTED = None
+        return True
+
+    def run_rift(self, walk_preset_name):
+        """The Rift page's own run: every hour's rifts, waiting in the lobby in between."""
+        self._rift_active = True
+        try:
+            self.set_phase("DETECTING STATE", "#a8a8a8")
+            if not self.ui.focus_and_pin():
+                return
+            self.ui.calibrate_ui_scale(capture_screen())
+            self.log(f"Rift - every hour's rifts, lobby walk '{walk_preset_name}', on the game's Auto Play.")
+            runner = rift.RiftRunner(walk_preset_name, set_phase=self.set_phase, count_matches=True)
+            now = time.time()
+            # Started mid-hour: this hour's rift may still be open, so it's looked at once.
+            hour = rift.slot(now) or rift.next_hour(now) - rift.HOUR
+            while not config.STOP_REQUESTED:
+                played = runner.visit(hour, limit_reached=self._limit_reached)
+                if config.STOP_REQUESTED:
+                    return
+                self.log(f"Rifts this hour: {played}.")
+                if self._limit_reached():
+                    return
+                hour = max(hour + rift.HOUR, rift.next_hour(time.time() - rift.LATE_LIMIT))
+                self.set_phase("WAITING FOR THE RIFT", "#7e57c2")
+                while not config.STOP_REQUESTED:
+                    if runner.wait_until(hour - rift.LEAVE_BEFORE, "Waiting for the next rift") != "RECONNECTED":
+                        break
+        except Exception as e:
+            self._report_crash(e)
+        finally:
+            self._rift_active = False
+            self._cleanup()
 
     def _limit_reached(self):
         """
@@ -1455,7 +1571,7 @@ class BotEngine:
         reason for the stop is left in place then.
         """
         reason = config.STUCK_DETECTED
-        if (not reason or self.user_stop_requested or self.paused or attempt > EXPEDITION_RECOVERIES
+        if (not reason or self.user_stop_requested or self.paused or self._rift_pending or attempt > EXPEDITION_RECOVERIES
                 or reason.startswith(EXPEDITION_NO_RECOVERY)):
             return False
         self.log(f"The expedition got stuck ({reason}) - leaving and starting over from the lobby "
@@ -1996,6 +2112,10 @@ class BotEngine:
         restarts_in_a_row = 0
         while True:
             self.restart_pending = False
+            hour = None if getattr(target, "__name__", "") == "run_rift" else self._rift_pending or self._rift_due()
+            self._rift_pending = None
+            if hour and not self._do_rift(hour):
+                return
             started = time.time()
             try:
                 target(*args)
@@ -2018,6 +2138,8 @@ class BotEngine:
                 if not self._wait_while_paused():
                     return
                 continue
+            if self.restart_reason == RIFT_REASON:
+                continue                     # the rift is done at the top of the loop
 
             if time.time() - started >= RESTART_RESET_AFTER:
                 restarts_in_a_row = 0
@@ -2113,6 +2235,16 @@ class BotEngine:
             self.restart_pending = True
             return
         self._pause_pending = False
+
+        # The hourly rift: same as Pause, except that _supervised_run() does the rift meanwhile. A run
+        # that had just played its last match ends instead.
+        if self._rift_pending and not self.user_stop_requested:
+            limit = int(getattr(self, "match_limit", 0) or 0)
+            if not (limit and SESSION.victories + SESSION.defeats >= limit):
+                self.restart_reason = RIFT_REASON
+                self.restart_pending = True
+                return
+            self._rift_pending = None
 
         # Never Stop: a problem is not the end of the run. Hand back to _supervised_run()
         # before anything reports the run as over - no summary, no "Run stopped" message,

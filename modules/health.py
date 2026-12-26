@@ -371,3 +371,28 @@ class StuckTimer:
             print("[health] and it's what a corrected template would be re-cropped from.")
         print("=" * 70)
         return path
+
+
+def memory_line():
+    """"Roblox 1.2 GB in memory (3.2 GB claimed), PC 0.8 of 7.8 GB free" for the log - a Roblox that keeps
+    growing on a PC with little memory is the usual reason the game starts lagging after hours. "" if unknown."""
+    try:
+        import win32api
+        import win32process
+        import input_controller
+        gb = 1024 ** 3
+        pc = win32api.GlobalMemoryStatusEx()
+        text = f"PC {pc['AvailPhys'] / gb:.1f} of {pc['TotalPhys'] / gb:.1f} GB memory free"
+        hwnd = input_controller._find_roblox_hwnd()
+        if hwnd is None:
+            return text + "."
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+        handle = win32api.OpenProcess(0x1000, False, pid)       # PROCESS_QUERY_LIMITED_INFORMATION
+        try:
+            used = win32process.GetProcessMemoryInfo(handle)
+        finally:
+            win32api.CloseHandle(handle)
+        return (f"Roblox {used['WorkingSetSize'] / gb:.1f} GB in memory "
+                f"({used['PagefileUsage'] / gb:.1f} GB claimed), {text}.")
+    except Exception:
+        return ""

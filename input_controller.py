@@ -226,6 +226,30 @@ def roblox_is_running():
     """
     return _find_roblox_hwnd() is not None
 
+def roblox_answers(hwnd=None, timeout_ms=400):
+    """
+    False while Roblox's window isn't answering Windows (stalled, usually by a PC out of memory).
+
+    Moving or restyling another program's window waits until that program answers, for as long
+    as it takes: measured, SetWindowPos and SetWindowLong on a stalled window never came back
+    until it did. Those calls run on the macro's own window thread, so the macro turned white
+    and "Not responding" together with Roblox. Everything that touches the window asks first.
+    """
+    hwnd = _find_roblox_hwnd() if hwnd is None else hwnd
+    if hwnd is None:
+        return True          # nothing to wait for
+    try:
+        user32 = ctypes.windll.user32
+        if user32.IsHungAppWindow(ctypes.c_void_p(hwnd)):
+            return False
+        result = ctypes.c_size_t()
+        SMTO_ABORTIFHUNG = 0x0002
+        return bool(user32.SendMessageTimeoutW(ctypes.c_void_p(hwnd), 0, None, None, SMTO_ABORTIFHUNG,
+                                               int(timeout_ms), ctypes.byref(result)))
+    except Exception:
+        return True          # can't tell: behave as before
+
+
 def pin_roblox_window(width=None, height=None, x=0, y=0):
     """
     Moves and resizes the Roblox window so its CLIENT area - the actual rendered game,
@@ -258,6 +282,9 @@ def pin_roblox_window(width=None, height=None, x=0, y=0):
     hwnd = _find_roblox_hwnd()
     if hwnd is None:
         print("[pin_roblox_window] No Roblox window found.")
+        return None
+    if not roblox_answers(hwnd):
+        print("[pin_roblox_window] Roblox isn't responding right now - not touching its window.")
         return None
 
     try:
@@ -436,6 +463,9 @@ def recover_orphaned_pin():
     if hwnd is None:
         # Nothing to repair now, but the note is kept: Roblox may simply not be open
         # yet, and the window it eventually opens could still be the damaged one.
+        return False
+
+    if not roblox_answers(hwnd):
         return False
 
     style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
@@ -644,6 +674,9 @@ def pin_roblox_borderless(width, height, x=0, y=0):
     if hwnd is None:
         print("[pin_roblox_borderless] No Roblox window found.")
         return None
+    if not roblox_answers(hwnd):
+        print("[pin_roblox_borderless] Roblox isn't responding right now - not touching its window.")
+        return None
 
     try:
         if win32gui.IsIconic(hwnd):
@@ -742,7 +775,8 @@ def set_roblox_topmost(enabled):
         win32gui.SetWindowPos(
             hwnd, win32con.HWND_TOPMOST if enabled else win32con.HWND_NOTOPMOST,
             0, 0, 0, 0,
-            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE,
+            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+            | (0 if roblox_answers(hwnd) else win32con.SWP_ASYNCWINDOWPOS),
         )
         return True
     except Exception:
@@ -762,6 +796,10 @@ def restore_roblox_window():
         # moment to notice - the alternative is returning False and leaving a window
         # nobody can drag.
         return recover_orphaned_pin()
+    if not roblox_answers(hwnd):
+        # The note on disk stays, so the next chance (or the next launch) puts it right.
+        print("[restore_roblox_window] Roblox isn't responding right now - leaving its window as it is.")
+        return False
 
     state = _borderless_state.pop(hwnd)
     _forget_pin_on_disk()

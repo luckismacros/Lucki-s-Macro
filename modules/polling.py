@@ -344,7 +344,8 @@ def poll_until(targets, interval, label, timeout=None, stuck_timeout=None,
         work_ticks += 1
         if time.time() - work_logged_at >= PERF_LOG_SECONDS:
             print(f"[perf] {label}: {work_seconds / work_ticks * 1000:.0f} ms of work per check, "
-                  f"over {work_ticks} checks (low power mode {'on' if config.low_power() else 'off'}).")
+                  f"over {work_ticks} checks (low power mode {'on' if config.low_power() else 'off'}). "
+                  f"{health.memory_line()}")
             work_seconds, work_ticks, work_logged_at = 0.0, 0, time.time()
 
         time.sleep(interval)

@@ -33,7 +33,7 @@ from modules.stage_recorder import StageRecorder
 from modules.stats import SESSION, format_duration
 from modules import health, notify, preset_core, lobby
 from input_controller import (
-    focus_roblox_window, roblox_is_running, recover_orphaned_pin,
+    focus_roblox_window, roblox_is_running, recover_orphaned_pin, roblox_answers,
 )
 
 from . import theme, dialogs, docking, phases, brand
@@ -48,6 +48,7 @@ NAV = [
     ("portals", "Portals", "portals"), ("expeditions", "Expeditions", "expeditions"),
     ("bossrush", "Boss Rush", "bossrush"), ("monsterclash", "Monster Clash", "monsterclash"),
     ("events", "Events", "events"),
+    ("rift", "Rift", "clock"),
     ("queue", "Queue", "list"),
     ("others", "Others", "others"),
 ]
@@ -258,6 +259,8 @@ class MainWindow(QMainWindow):
             self.slot.resized.connect(lambda: self.dock_state.docked and self._redock_timer.start())
         self.refresh_ready()
         self.refresh_stats()
+        from .watch import WindowWatch
+        self._window_watch = WindowWatch(self)
 
     # ------------------------------------------------------------------ build
 
@@ -742,6 +745,10 @@ class MainWindow(QMainWindow):
                 self.toast("Pause or stop the run first", "Roblox can't be released while the bot is using it.",
                            "warning")
             return
+        if roblox_is_running() and not roblox_answers():
+            self.toast("Roblox isn't responding", "It can't be released until it answers again - try in a moment.",
+                       "warning")
+            return
         restored = docking.undock(self._hwnd(), self.dock_state)
         self.dock_state.released = True
         if self.compact:
@@ -792,6 +799,11 @@ class MainWindow(QMainWindow):
     def get_user_settings(self):
         return self.user_settings
 
+    def rift_options(self):
+        """(do the rifts every hour, the walk's name or None) - plain values, safe from the bot's thread."""
+        page = self.pages.get("rift")
+        return page.options if page is not None else (False, None)
+
     def run_on_ui(self, fn, timeout=10.0):
         if threading.current_thread() is threading.main_thread():
             return fn()
@@ -816,6 +828,12 @@ class MainWindow(QMainWindow):
             config.STOP_REQUESTED = True
             config.STUCK_DETECTED = "NO ROBLOX WINDOW"
             return False
+
+        if not roblox_answers():
+            self.log("Roblox isn't responding right now - waiting up to a minute for it...")
+            deadline = time.time() + 60.0
+            while time.time() < deadline and not config.STOP_REQUESTED and not roblox_answers():
+                time.sleep(1.0)
 
         def dock():
             self.dock_state.released = False
@@ -867,6 +885,15 @@ class MainWindow(QMainWindow):
         mode = self.user_settings.get("slow_pc_mode", "auto")
         measured = getattr(self, "_measured_slowness", 1.0)
         config.SLOWNESS = {"off": 1.0, "on": max(2.0, measured)}.get(mode, measured)
+        try:
+            # Matching normally spreads over every core at once, which is a stutter in the game on a
+            # small laptop: there, half of them stay free for Roblox.
+            import cv2
+            if not hasattr(self, "_all_cv_threads"):
+                self._all_cv_threads = cv2.getNumThreads()
+            cv2.setNumThreads(max(1, self._all_cv_threads // 2) if config.low_power() else self._all_cv_threads)
+        except Exception as e:
+            print(f"[speed] Couldn't set how many cores matching uses: {e}")
         if log and config.SLOWNESS > 1.05:
             self.log(f"This PC is on the slower side, so clicks wait {config.SLOWNESS:.1f}x longer for Roblox "
                      f"to notice them. Change it in Settings › Runs › This PC.")
@@ -1285,6 +1312,10 @@ class MainWindow(QMainWindow):
         self.engine.match_limit = page.run_limit()
         self.engine.start(getattr(self.engine, method), args, notify_fields=fields)
         self.log(f"Started: {page.summary()} - {page.runs.describe() if page.runs else 'forever'}.")
+        hourly, walk = self.rift_options()
+        if hourly and page.key != "rift":
+            self.log(f"The hourly rift is on: at X:59:30 this stops for the rifts (walk '{walk}'), then carries on."
+                     if walk else "The hourly rift is on, but no walk to it is recorded (Rift page) - skipping rifts.")
         self._set_running_ui(True)
         self.refresh_stats()
         self._last_run_page = page
@@ -1762,6 +1793,10 @@ class MainWindow(QMainWindow):
                      "on in the game" if confirmed else "turn on in game"))
         page = self.current_page()
         rows.extend(page.checks() if page is not None else [])
+        hourly, walk = self.rift_options()
+        if hourly and page is not None and page.key != "rift":
+            rows.append(("Hourly rift", "ok" if walk else "warn",
+                         "on - goes at X:59:30" if walk else "no walk recorded - skipped"))
         rows.append(("Discord alerts", "ok" if notify.is_configured() else "idle",
                      "connected" if notify.is_configured() else "not set up"))
 
@@ -2336,6 +2371,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ closing
 
     def closeEvent(self, event):
+        self._window_watch.stop()
         self.engine.user_stop_requested = True
         config.STOP_REQUESTED = True
         self._save_ui_state()

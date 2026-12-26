@@ -841,6 +841,7 @@ GAMEMODES = {
     "bossrush":    {"label": "Boss Rush",   "enabled": True},
     "monsterclash": {"label": "Monster Clash", "enabled": True, "hidden": True},   # past event
     "events":      {"label": "Events",      "enabled": True},     # Halloween (modules/halloween.py)
+    "rift":        {"label": "Rift",        "enabled": True},     # hourly, alone or between farming (modules/rift.py)
     "others":      {"label": "Others",      "enabled": True},     # Gem Farm / Sharkfang / Sho / Falcon (gem_farm.py, sharkfang.py, sho.py, falcon.py)
 }
 
@@ -1772,6 +1773,20 @@ FALCON_METER_DY = 12
 # The walk from Crimson Shore's spawn to the NPC: presets/falcon_npc_walk_<name>.json.
 FALCON_PRESET_LOCATION = "falcon"
 FALCON_WALK_VARIANT = "npc_walk"
+
+# --- Rift (its own page) --------------------------------------------------------------------
+# Opens in the lobby every hour - modules/rift.py. Start, Repeat Stage, the gear and Restart are
+# buttons the macro already knows (scores on the player's crops: 0.94, 0.92, 0.94, 0.83 / 0.93).
+RIFT_DIR = "assets/templates/Others/Rift"
+RIFT_JOIN_PROMPT = f"{RIFT_DIR}/Join_Rift.png"            # the prompt's "Join Rift" line: the map above it changes
+RIFT_STAGE_TAG = f"{RIFT_DIR}/Stage_Tag.png"              # the blue "Rift" before the stage's name
+RIFT_STAGE_NAME_END = f"{RIFT_DIR}/Stage_Name_End.png"    # "- Rift" after it
+# Nothing on 29 other game screens tops 0.60 (prompt) or 0.48 (stage).
+TEMPLATE_THRESHOLDS.update({RIFT_JOIN_PROMPT: 0.72, RIFT_STAGE_TAG: 0.68, RIFT_STAGE_NAME_END: 0.68})
+TOP_BAR_DOOR_DX = 32                       # in-match gear -> the door right of it
+# The walk from the lobby's spawn to the rift: presets/rift_lobby_walk_<name>.json.
+RIFT_PRESET_LOCATION = "rift"
+RIFT_WALK_VARIANT = "lobby_walk"
 
 # --- Halloween Event (Events page) ---------------------------------------------------------
 # LIMITED EVENT ("Ends Update 6") - when it ends, delete this block, modules/halloween.py,

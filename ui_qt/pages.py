@@ -1657,6 +1657,75 @@ class EventsPage(ModePage):
         self._on_mode()
 
 
+class RiftPage(ModePage):
+    """
+    The hourly rift - modules/rift.py. The switch makes any other run stop for it at X:59:30 and carry
+    on afterwards; Start on this page does only rifts. `options` is what the engine reads.
+    """
+    key = "rift"
+    runs_unit = "rift"
+    runs_unit_hint = "Only for Start on this page."
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.options = (False, None)
+        c1 = self.add_card(StepCard(1, "Hourly rift"))
+        self.hourly = ToggleRow("Do the rifts every hour",
+                                "While anything else is being farmed: at X:59:30 the macro leaves it, waits for the rift "
+                                "in the lobby, plays the rifts and goes back to farming.", False)
+        self.hourly.toggled.connect(self._changed)
+        c1.body.addWidget(self.hourly)
+        c1.body.addWidget(label("The match being played at X:59:30 is left. Start on this page does only the rifts and "
+                                "waits in the lobby in between.", "hint", wrap=True))
+        c1.set_done(True)
+        self.walk_picker = self.add_card(PresetPicker(host, 2, "Walk to the rift", self._walk_slot,
+                                                      allow_auto=False, trailing_text="walk only"))
+        self.walk_picker.body.addWidget(label(
+            "Record it in the lobby, from the spot where you appear when you join: Fix camera first, then Record (F8), "
+            "walk with W/A/S/D to where \"E Join Rift\" shows up, F8 again. Don't press E - the macro does that.",
+            "hint", wrap=True))
+        self.walk_picker.changed.connect(self._changed)
+        self.finish()
+        self._changed()
+
+    def _walk_slot(self):
+        return config.RIFT_PRESET_LOCATION, config.RIFT_WALK_VARIANT
+
+    def _changed(self, *_):
+        name = self.walk_picker.recording_name()
+        ready = bool(name) and self.walk_picker.check()[0] == "ok"
+        self.options = (self.hourly.isChecked(), name if ready else None)
+        self.emit_changed()
+
+    def on_shown(self):
+        self.walk_picker.refresh_list(force=True)
+        self.walk_picker.sync_recorder()
+
+    def checks(self):
+        return [("Units", "ok", "the game's Auto Play"), ("Rift walk", *self.walk_picker.check())]
+
+    def run_spec(self):
+        name = self.walk_picker.recording_name()
+        if not name:
+            raise ValueError("Record the walk to the rift first: click New on it, then Record (F8) in the lobby.")
+        if not preset_core.load_actions(*self.walk_picker.slot(), name):
+            raise ValueError(f"The walk to the rift '{pretty(name)}' has no steps yet. Press Record (F8) in the lobby "
+                             f"first.")
+        return "run_rift", (name,), [("Gamemode", "Rift"), ("Walk", name)]
+
+    def summary(self):
+        return f"Rift - every hour, walk '{pretty(self.walk_picker.recording_name())}'"
+
+    def state(self):
+        return {"hourly": self.hourly.isChecked(), "walk": self.walk_picker.state()}
+
+    def restore(self, data):
+        if "walk" in data:
+            self.walk_picker.restore(data["walk"])
+        self.hourly.setChecked(bool(data.get("hourly", False)))
+        self._changed()
+
+
 # ----------------------------------------------------------------------------- queue
 
 class QueueRow(QWidget):
@@ -1824,5 +1893,5 @@ PAGE_CLASSES = {
     "story": StoryPage, "raids": RaidsPage, "challenges": ChallengesPage,
     "portals": PortalsPage, "expeditions": ExpeditionsPage, "bossrush": BossRushPage,
     "monsterclash": MonsterClashPage,
-    "events": EventsPage, "others": OthersPage, "queue": QueuePage,
+    "events": EventsPage, "rift": RiftPage, "others": OthersPage, "queue": QueuePage,
 }
