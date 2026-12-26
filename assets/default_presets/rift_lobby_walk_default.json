@@ -1,0 +1,56 @@
+{
+    "location": "rift",
+    "variant": "lobby_walk",
+    "reference": [
+        1600,
+        900
+    ],
+    "actions": [
+        {
+            "time": 0.5824940204620361,
+            "type": "move",
+            "pos": [
+                493,
+                527
+            ]
+        },
+        {
+            "time": 1.0125558376312256,
+            "type": "click",
+            "pos": [
+                493,
+                525
+            ]
+        },
+        {
+            "time": 1.4225594997406006,
+            "type": "keydown",
+            "key": "space"
+        },
+        {
+            "time": 1.585672378540039,
+            "type": "keyup",
+            "key": "space"
+        },
+        {
+            "time": 2.673305034637451,
+            "type": "keydown",
+            "key": "w"
+        },
+        {
+            "time": 6.202714920043945,
+            "type": "keyup",
+            "key": "w"
+        },
+        {
+            "time": 6.52534031867981,
+            "type": "keydown",
+            "key": "space"
+        },
+        {
+            "time": 6.648179531097412,
+            "type": "keyup",
+            "key": "space"
+        }
+    ]
+}

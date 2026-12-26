@@ -1681,7 +1681,7 @@ class RiftPage(ModePage):
         self.walk_picker = self.add_card(PresetPicker(host, 2, "Walk to the rift", self._walk_slot,
                                                       allow_auto=False, trailing_text="walk only"))
         self.walk_picker.body.addWidget(label(
-            "Record it in the lobby, from the spot where you appear when you join: Fix camera first, then Record (F8), "
+            "'Default' comes with the macro. If it misses the rift, record your own in the lobby, from the spot where you appear when you join: Fix camera first, then Record (F8), "
             "walk with W/A/S/D to where \"E Join Rift\" shows up, F8 again. Don't press E - the macro does that.",
             "hint", wrap=True))
         self.walk_picker.changed.connect(self._changed)
