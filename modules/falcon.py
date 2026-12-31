@@ -34,7 +34,7 @@ import config
 import settings
 from vision import capture_screen, score_template
 from input_controller import (anchor_camera, click_at, mark_input, scroll_maps_left, scroll_maps_right, type_text)
-from modules import health
+from modules import health, progress
 from modules.autoplay import ensure_autoplay_enabled
 from modules.bossrush import BossRushRunner
 from modules.digits import read_route_label
@@ -893,6 +893,7 @@ class FalconRunner:
             SESSION.victory()
             _STATE[soul] = (_STATE[soul] or 0) + config.FALCON_SOULS_PER_MATCH
             _save_state()
+            progress.show("Soul", min(_STATE[soul], config.FALCON_SOULS_NEEDED), config.FALCON_SOULS_NEEDED)
             print(f"[{TAG}] Match done - about {self._progress()}.")
         return "ENDED"
 

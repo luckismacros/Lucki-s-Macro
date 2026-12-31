@@ -56,7 +56,7 @@ TONE_COLORS = {
 
 
 def _tidy(code):
-    text = code.strip().lower()
+    text = re.sub(r"\s*\([^)]*\)$", "", code.strip()).lower()      # "TOO MANY DEFEATS (WINTER)"
     return text[:1].upper() + text[1:] if text else "Working"
 
 
@@ -73,7 +73,7 @@ def describe(code, color=None):
 
     m = re.match(r"(.+) - CHECK LOG$", code)
     if m:
-        return f"Stopped - {_tidy(m.group(1))}", "The Activity feed and the log say what happened.", "bad"
+        return f"Stopped - {_tidy(m.group(1))}", "The reason is under What happened. Settings > Advanced can make a report.", "bad"
 
     m = re.match(r"ENTERING (.+)", code)
     if m:

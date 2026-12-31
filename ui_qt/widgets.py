@@ -223,6 +223,7 @@ class StepBadge(QWidget):
         self.number = number
         self._done = 0.0
         self.setFixedSize(20, 20)
+        self.setToolTip("Turns green once this step is sorted")
         self._anim = QVariantAnimation(self)
         self._anim.valueChanged.connect(self._on_value)
 
@@ -259,12 +260,17 @@ class StepBadge(QWidget):
             f.setPixelSize(11)
             f.setBold(True)
             p.setFont(f)
-            p.drawText(QRectF(0, 0, 20, 20), Qt.AlignCenter, str(self.number))
+            p.setBrush(QColor(theme.TEXT_MUTED))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QRectF(7, 7, 6, 6))
         p.end()
 
 
+HELP_LENGTH = 70        # explanations longer than this go behind the card's "?"
+
+
 class StepCard(Card):
-    """A numbered setup step: badge, title, optional trailing widget, then its controls."""
+    """A setup step: tick, title, optional trailing widget, then its controls. Long explanations sit behind a "?"."""
 
     def __init__(self, number, title, trailing=None, parent=None):
         super().__init__("card", parent, margins=(12, 11, 12, 12), spacing=8)
@@ -276,10 +282,69 @@ class StepCard(Card):
         header.addWidget(self.title, 1)
         if trailing is not None:
             header.addWidget(trailing)
+        self.header = header
+        self.help_box = None
         self.body.addLayout(header)
 
     def set_done(self, done):
         self.badge.set_done(done)
+
+    def tuck_help(self):
+        """Moves this card's long explanations behind a "?" in its corner. Short lines stay where they are."""
+        texts = []
+        for i in reversed(range(self.body.count())):
+            w = self.body.itemAt(i).widget()
+            if isinstance(w, QLabel) and w.property("role") in ("hint", "muted") and len(w.text()) > HELP_LENGTH:
+                self.body.takeAt(i)
+                texts.insert(0, w)
+            elif isinstance(w, ToggleRow) and len(w.hint.text()) > HELP_LENGTH:
+                texts.insert(0, label(f"{w.title.text()}: {w.hint.text()}", "hint", wrap=True))
+                w.set_hint("")
+        if not texts:
+            return
+        self.help_box = QWidget()
+        col = QVBoxLayout(self.help_box)
+        col.setContentsMargins(0, 0, 0, 2)
+        col.setSpacing(6)
+        for w in texts:
+            col.addWidget(w)
+        self.help_box.hide()
+        self.body.insertWidget(1, self.help_box)
+        self.help_btn = IconButton("help", "", size=17)
+        self.help_btn.setFixedSize(26, 24)
+        self.help_btn.setToolTip("What is this?")
+        self.help_btn.setAccessibleName("What is this?")
+        self.help_btn.clicked.connect(lambda: unfold(self.help_box, self.help_box.isHidden()))
+        self.header.addWidget(self.help_btn)
+
+
+def unfold(widget, show):
+    """Opens or closes `widget` smoothly by its height."""
+    old = getattr(widget, "_unfold", None)
+    if old is not None:
+        old.stop()
+    if theme.reduce_motion() or not widget.parentWidget().isVisible():
+        widget.setMaximumHeight(16777215)
+        widget.setVisible(show)
+        return
+    start = widget.height() if widget.isVisible() else 0
+    width = widget.parentWidget().contentsRect().width() - 24
+    full = widget.layout().heightForWidth(width) if widget.layout().hasHeightForWidth() else widget.sizeHint().height()
+    widget.setMaximumHeight(start)
+    widget.show()
+    anim = QVariantAnimation(widget)
+    anim.setDuration(theme.dur(200))
+    anim.setEasingCurve(QEasingCurve.OutCubic)
+    anim.setStartValue(start)
+    anim.setEndValue(full if show else 0)
+    anim.valueChanged.connect(lambda v: widget.setMaximumHeight(int(v)))
+
+    def done():
+        widget.setMaximumHeight(16777215)
+        widget.setVisible(show)
+    anim.finished.connect(done)
+    widget._unfold = anim
+    anim.start()
 
 
 # ----------------------------------------------------------------------------- toggle
@@ -380,7 +445,7 @@ class Segmented(QWidget):
     """A pill-shaped choice control whose selected highlight slides between options."""
     changed = Signal(str)
 
-    def __init__(self, options, value=None, parent=None, height=34):
+    def __init__(self, options, value=None, parent=None, height=38):
         super().__init__(parent)
         self._buttons = {}
         self._value = None
@@ -826,11 +891,28 @@ class PulseDot(QWidget):
         self.setFixedSize(size, size)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(33)
+        self._run_timer()
+
+    def _run_timer(self):
+        # Only ticks while it's moving and on screen: an idle macro shouldn't use the CPU.
+        if self._pulsing and self.isVisible() and not theme.reduce_motion():
+            if not self._timer.isActive():
+                self._timer.start(33)
+        else:
+            self._timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._run_timer()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._timer.stop()
 
     def set_state(self, color, pulsing):
         self._color = color
         self._pulsing = pulsing
+        self._run_timer()
         self.update()
 
     def _tick(self):
@@ -892,15 +974,30 @@ class ActivityBar(QWidget):
         self._active = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(16)
+
+    def _run_timer(self):
+        if self._active and self.isVisible() and not theme.reduce_motion():
+            if not self._timer.isActive():
+                self._timer.start(33)
+        else:
+            self._timer.stop()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._run_timer()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._timer.stop()
 
     def set_active(self, active):
         self._active = active
+        self._run_timer()
         self.update()
 
     def _tick(self):
         if self._active and self.isVisible():
-            self._phase = (self._phase + 0.016 / 1.6) % 1.0
+            self._phase = (self._phase + 0.033 / 1.6) % 1.0
             self.update()
 
     def paintEvent(self, event):
@@ -958,6 +1055,35 @@ class CheckRow(QWidget):
         detail_color = {"ok": theme.TEXT_DIM, "idle": theme.TEXT_DIM}.get(state, color)
         self.detail.setText(detail)
         self.detail.setStyleSheet(f"font-size: 11.5px; color: {detail_color};")
+
+
+class FixRow(QWidget):
+    """Something to sort out before starting: one sentence and, when there is one, the button that does it."""
+
+    def __init__(self, button=None, action=None, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(9)
+        self.icon = QLabel()
+        self.icon.setFixedSize(16, 16)
+        row.addWidget(self.icon, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(7)
+        self.text = label("", wrap=True)
+        col.addWidget(self.text)
+        if button:
+            b = Button(button, "subtle", height=30, font_px=12)
+            b.clicked.connect(action)
+            col.addWidget(b, 0, Qt.AlignLeft)
+        row.addLayout(col, 1)
+        self.state = None
+
+    def set_state(self, state, sentence):
+        self.state = state
+        color = theme.DANGER_TEXT if state == "bad" else theme.WARNING
+        self.icon.setPixmap(icon_pixmap("alert", color, 16, 2.1))
+        self.text.setText(sentence)
 
 
 class StatCard(Card):

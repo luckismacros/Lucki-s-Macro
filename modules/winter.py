@@ -2,8 +2,11 @@
 Winter Event (Events page) - a limited event.
 
 Lobby > Events > Winter Event > Event Gamemode > Select Stage > Start, Auto Play on, Start Game.
-The match is restarted (gear > yellow restart icon > Restart) RESET_AFTER waves after the picked one,
-so that wave's rewards are in. A match already running on arrival is restarted once first.
+The match is restarted (gear > yellow restart icon > Restart) a few waves after the picked one
+(RESET_AT), so that wave's rewards are in. A match already running on arrival is restarted once first.
+
+Without a wave (the default: the game itself can end the match at a wave the player sets) nothing is
+restarted: Auto Play on, Start Game and Repeat Stage pressed when the game doesn't do it by itself.
 
 The wave is READ: the number right of the blue compass in the counters at the top, with the game's own
 digits (assets/digits_wave/, cut from 1600x900 frames).
@@ -16,7 +19,7 @@ import numpy as np
 
 import config
 from vision import capture_screen, find_template
-from modules import health
+from modules import health, progress
 from modules.autoplay import ensure_autoplay_enabled
 from modules.gamemode_select import _run_steps
 from modules.match_start import click_start_party
@@ -29,8 +32,8 @@ from modules.stage_player import click_start_game, wait_for_start_game
 from modules.stats import SESSION
 
 TAG = "Winter"
-WAVES = (25, 50, 75, 100)
-RESET_AFTER = 3                 # waves past the picked one
+RESET_AT = {25: 28, 50: 53, 75: 78, 100: 102}     # the picked wave: where the match is restarted
+WAVES = tuple(RESET_AT)
 READS_NEEDED = 2                # looks in a row at the reset wave or later
 JUMP_READS_NEEDED = 6           # the same when the number leapt there: more likely a misread
 MAX_JUMP = 6
@@ -171,9 +174,9 @@ def _ended(shot):
 # --- The run -------------------------------------------------------------------------------
 
 class WinterRunner:
-    def __init__(self, wave=WAVES[0], set_phase=None):
-        self.wave = wave if wave in WAVES else WAVES[0]
-        self.reset_at = self.wave + RESET_AFTER
+    def __init__(self, wave=None, set_phase=None):
+        self.wave = wave if wave in WAVES else None
+        self.reset_at = RESET_AT.get(self.wave)      # None: the game ends the match
         self.set_phase = set_phase
         self.consecutive_defeats = 0
         self.resumed = False
@@ -181,6 +184,7 @@ class WinterRunner:
         self._leave = False             # this server won't restart the match: go to the lobby
         self._was_reset = False         # the last match ended by our own restart
         self._started_at = 0.0
+        self._highest = 0
 
     def _phase(self, text, color="#4fc3f7"):
         if self.set_phase:
@@ -244,7 +248,7 @@ class WinterRunner:
             return result
         self.resumed = True
         time.sleep(0.4)
-        if result == "ALREADY_STARTED" and self._fresh and not _find(config.START_GAME_BTN):
+        if result == "ALREADY_STARTED" and self._fresh and self.reset_at and not _find(config.START_GAME_BTN):
             self._fresh = False         # with Auto Start on it runs again right after: only once
             # Auto Play first, so it's already on when the match starts over.
             print(f"[{TAG}] The match is already running - Auto Play on, then restarting it.")
@@ -271,8 +275,10 @@ class WinterRunner:
 
     def play_match(self):
         """Up to the reset wave and restart, or the end screen. "ENDED" / False / "RECONNECTED"."""
-        self._phase(f"PLAYING TO WAVE {self.reset_at}")
-        print(f"[{TAG}] Playing - restart at wave {self.reset_at}.")
+        playing = f"PLAYING TO WAVE {self.reset_at}" if self.reset_at else "PLAYING"
+        self._phase(playing)
+        print(f"[{TAG}] Playing - " + (f"restart at wave {self.reset_at}." if self.reset_at else "the game ends the match."))
+        reset_at = self.reset_at or 10 ** 6
         started = self._started_at or time.time()
         st = {"high": 0, "last": None, "reads": 0, "down": 0, "armed": False, "tries": 0, "next": 0.0,
               "read_at": time.time(), "saved": False, "pressed": 0.0}
@@ -282,6 +288,8 @@ class WinterRunner:
             if now - started >= MIN_MATCH and _any_up(_REPEATS, shot):
                 return "SCREEN"
             if _find(config.START_GAME_BTN, shot):
+                if not self.reset_at and st["high"] > 1 and now - started >= STALE_WAIT:
+                    return "STARTED_OVER"          # the end screen went by between two looks
                 st.update(armed=True, high=0, last=None, reads=0, down=0, read_at=now)
                 if now - st["pressed"] >= START_PRESS_EVERY:
                     st["pressed"] = now
@@ -298,21 +306,26 @@ class WinterRunner:
             st["read_at"] = now
             # Right after a restart the last match's wave can still be up: it must not count again.
             if not st["armed"]:
-                if n >= self.reset_at and now - started < STALE_WAIT:
+                if n >= reset_at and now - started < STALE_WAIT:
                     return None
                 st["armed"] = True
             if n != st["last"]:
                 print(f"[{TAG}] Wave {n}.")
+                progress.show("Wave", min(n, reset_at), self.reset_at or 0)
             repeated = n == st["last"]
             st["last"] = n
             st["down"] = st["down"] + 1 if n < st["high"] else 0
             if st["down"] >= DOWN_LOOKS:
                 print(f"[{TAG}] The wave went back to {n} - the stage was started over.")
+                ended = not self.reset_at and now - started >= STALE_WAIT
+                if ended:
+                    return "STARTED_OVER"          # the game's Auto Retry
                 st.update(high=n, down=0, reads=0)
-            if n < self.reset_at:
+            if n < reset_at:
                 st["reads"] = 0
                 if repeated:
                     st["high"] = max(st["high"], n)
+                    self._highest = st["high"]
                 return None
             st["reads"] += 1
             leapt = n > max(st["high"], 1) + MAX_JUMP
@@ -329,15 +342,16 @@ class WinterRunner:
             if done:
                 return "RESET"
             st["next"] = time.time() + RESTART_COOLDOWN
-            self._phase(f"PLAYING TO WAVE {self.reset_at}")
+            self._phase(playing)
             return None
 
+        self._highest = 0
         # Many waves can take longer than an ordinary match: the Infinite acts' limit.
         result = poll_until([target(config.VICTORY_TEXT, "VICTORY", debug_label="victory"),
                              target(config.DEFEAT_TEXT, "DEFEAT", debug_label="defeat")],
                             interval=1.0, label="winter_match", stuck_timeout=config.match_stuck_timeout("infinite"),
                             custom_check=watch, lobby_grace=8.0, game_results=False)
-        self._was_reset = result == "RESET"
+        self._was_reset = result in ("RESET", "STARTED_OVER")      # the next match is already up
         if result in (False, "RECONNECTED"):
             return result
         if result == "WONT_RESTART":
@@ -346,10 +360,14 @@ class WinterRunner:
             result = "RESET"
         if result == "SCREEN":
             result = "DEFEAT" if _find(config.DEFEAT_TEXT) else "VICTORY"
+        if not self.reset_at and result in ("DEFEAT", "STARTED_OVER"):
+            # Ended by the game at the player's wave: whatever its end screen says, getting to the first
+            # reward is a good match. Ending before it is a loss.
+            result = "VICTORY" if self._highest >= WAVES[0] - 2 else "DEFEAT"      # it can end as that wave begins
         if result == "DEFEAT":
             self.consecutive_defeats += 1
             SESSION.defeat()
-            print(f"[{TAG}] Defeat before wave {self.reset_at} ({self.consecutive_defeats} in a row).")
+            print(f"[{TAG}] Defeat before wave {self.reset_at or WAVES[0]} ({self.consecutive_defeats} in a row).")
             if config.defeat_limit_reached(self.consecutive_defeats):
                 health.save_debug_screenshot("winter_too_many_defeats")
                 return _halt("TOO MANY DEFEATS (WINTER)")

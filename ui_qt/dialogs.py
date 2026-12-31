@@ -9,7 +9,6 @@ hole cut out of the main window, and nothing the main window paints can ever app
 there - an in-window overlay would be missing a 1600x900 chunk out of its middle.
 A top-level dialog floats over the game like any other window.
 """
-import json
 import os
 import subprocess
 import threading
@@ -439,7 +438,7 @@ class SettingsSheet(FloatingDialog):
     too, where that makes sense) and is saved when the sheet closes.
     """
 
-    TABS = [("runs", "Runs"), ("discord", "Discord"), ("look", "Look"), ("window", "Window"), ("help", "Advanced")]
+    TABS = [("runs", "General"), ("discord", "Discord"), ("look", "Look"), ("window", "Window"), ("help", "Advanced")]
 
     def __init__(self, host, start_tab="runs"):
         super().__init__(host, "Settings", width=540, placement="right")
@@ -475,10 +474,10 @@ class SettingsSheet(FloatingDialog):
     # --- Runs
 
     def _runs(self, col):
-        sec = _Section("WHEN THINGS GO WRONG")
+        sec = _Section("When things go wrong")
         n = max(1, min(20, int(self.s.get("max_defeats", config.MAX_CONSECUTIVE_DEFEATS))))
         defeats = ToggleRow("Stop after losing in a row",
-                            "If your setup keeps losing, stop instead of burning through portals and keys.",
+                            "Stops if your team keeps losing, so you don't waste portals and keys.",
                             bool(self.s.get("stop_after_defeats", True)))
         sec.col.addWidget(defeats)
         row = QHBoxLayout()
@@ -504,8 +503,7 @@ class SettingsSheet(FloatingDialog):
         spin.setEnabled(defeats.isChecked())
 
         never = ToggleRow("Never stop",
-                          "Stuck screen, Roblox closed, a crash: wait and start again instead of giving up. "
-                          "Never overrides your Stop button or the loss limit.",
+                          "If the game gets stuck, closes or crashes, the macro waits a moment and starts again. Your Stop button and the loss limit still work.",
                           bool(self.s.get("never_stop", False)))
         sec.col.addWidget(never)
         ladder = QHBoxLayout()
@@ -530,7 +528,7 @@ class SettingsSheet(FloatingDialog):
         never.toggled.connect(on_never)
         col.addWidget(sec)
 
-        sec2 = _Section("TIME LIMIT")
+        sec2 = _Section("Time limit")
         hours = float(self.s.get("stop_after_hours", 0) or 0)
         timed = ToggleRow("Stop after a set time", "Handy before bed or before you need the PC back.", hours > 0)
         sec2.col.addWidget(timed)
@@ -554,16 +552,14 @@ class SettingsSheet(FloatingDialog):
         timed.toggled.connect(on_time)
         hspin.valueChanged.connect(on_time)
         hspin.setEnabled(timed.isChecked())
-        sec2.col.addWidget(label("How many runs to play is set per mode, in its “How many runs” card.", "hint", wrap=True))
+        sec2.col.addWidget(label("How many matches to play is chosen on each farm's own screen.", "hint", wrap=True))
         sound = ToggleRow("Play a sound when a run stops by itself", None, bool(self.s.get("sound_on_stop", True)))
         sound.toggled.connect(lambda v: self.s.__setitem__("sound_on_stop", bool(v)))
         sec2.col.addWidget(sound)
         col.addWidget(sec2)
 
-        sec_pc = _Section("THIS PC")
-        sec_pc.col.addWidget(label("Older PCs run Roblox with fewer frames, and a click that's too quick can be "
-                                   "missed. Auto measures this PC and, only when it needs to, waits longer and "
-                                   "checks the screen less often to leave Roblox more CPU.",
+        sec_pc = _Section("This PC")
+        sec_pc.col.addWidget(label("On a slower PC the macro waits a little longer between clicks and turns its animations off, so Roblox runs better. Auto works it out for you.",
                                    "muted", wrap=True))
         speed = Segmented([("auto", "Auto"), ("on", "Slow PC mode"), ("off", "Fast PC")],
                           self.s.get("slow_pc_mode", "auto"))
@@ -579,7 +575,7 @@ class SettingsSheet(FloatingDialog):
         sec_pc.col.addWidget(speed_hint)
         col.addWidget(sec_pc)
 
-        sec3 = _Section("PRESETS")
+        sec3 = _Section("Presets")
         conf = ToggleRow("Ask before deleting a recording", None, bool(self.s.get("confirm_delete", True)))
         conf.toggled.connect(lambda v: self.s.__setitem__("confirm_delete", bool(v)))
         sec3.col.addWidget(conf)
@@ -588,10 +584,8 @@ class SettingsSheet(FloatingDialog):
     # --- Discord
 
     def _discord(self, col):
-        sec = _Section("DISCORD ALERTS")
-        sec.col.addWidget(label("Get a message when a run starts, ends or runs into trouble. In Discord: "
-                                "Edit Channel › Integrations › Webhooks › New Webhook › Copy Webhook URL, "
-                                "then paste it here.", "muted", wrap=True))
+        sec = _Section("Discord alerts")
+        sec.col.addWidget(label("Get a message when farming starts, stops or has a problem. In Discord, open your channel's settings, go to Integrations, then Webhooks, make a new one and copy its link here.", "muted", wrap=True))
         row = QHBoxLayout()
         edit = QLineEdit(self.s.get("discord_webhook", ""))
         edit.setEchoMode(QLineEdit.Password)
@@ -604,7 +598,7 @@ class SettingsSheet(FloatingDialog):
             QLineEdit.Normal if edit.echoMode() == QLineEdit.Password else QLineEdit.Password))
         row.addWidget(show)
         sec.col.addLayout(row)
-        sec.col.addWidget(label("Treat this link like a password - anyone who has it can post in that channel.", "hint", wrap=True))
+        sec.col.addWidget(label("Keep this link private. Anyone who has it can post in that channel.", "hint", wrap=True))
 
         toggles = {}
         for key, title, hint in (
@@ -651,12 +645,8 @@ class SettingsSheet(FloatingDialog):
         self._discord_bot_section(col)
 
     def _discord_bot_section(self, col):
-        sec = _Section("DISCORD BOT - REMOTE CONTROL")
-        sec.col.addWidget(label("Control the macro from Discord: /status, /screenshot, /log, /stop, /start, "
-                                "/restart, /lobby. Make a bot at discord.com/developers (Bot › Reset Token), "
-                                "invite it to your server, then paste its token and YOUR Discord user ID "
-                                "(Developer Mode on › right-click your name › Copy User ID). Only that user "
-                                "can give it commands.", "muted", wrap=True))
+        sec = _Section("Discord bot - remote control")
+        sec.col.addWidget(label("Start, stop and check the macro from Discord. Make a bot at discord.com/developers, copy its token, invite it to your server, then paste the token and your own Discord user ID here. Only you can use it.", "muted", wrap=True))
         enabled = ToggleRow("Remote control on", None, bool(self.s.get("discord_bot_enabled", False)))
         sec.col.addWidget(enabled)
 
@@ -718,7 +708,7 @@ class SettingsSheet(FloatingDialog):
     # --- Look
 
     def _look(self, col):
-        sec = _Section("LOOK AND FEEL")
+        sec = _Section("Look and feel")
         sec.col.addWidget(_field("Accent color"))
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -740,7 +730,7 @@ class SettingsSheet(FloatingDialog):
         row.addStretch(1)
         sec.col.addLayout(row)
 
-        motion = ToggleRow("Reduce motion", "Turns off slides, glows and pulses.", bool(self.s.get("reduce_motion", False)))
+        motion = ToggleRow("Reduce motion", "Turns off all animations.", bool(self.s.get("reduce_motion", False)))
 
         def on_motion(v):
             self.s["reduce_motion"] = bool(v)
@@ -765,15 +755,14 @@ class SettingsSheet(FloatingDialog):
 
         slider.valueChanged.connect(on_opacity)
         sec.col.addWidget(slider)
-        sec.col.addWidget(label("Only the panel fades - the game always stays fully visible.", "hint", wrap=True))
+        sec.col.addWidget(label("The game always stays fully visible.", "hint", wrap=True))
         col.addWidget(sec)
 
     # --- Window
 
     def _window(self, col):
-        sec = _Section("MONITOR")
-        sec.col.addWidget(label("Which screen Lucki's Macro and the game open on. The game is sized to fit that "
-                                "screen automatically, at any resolution or Windows scaling.", "muted", wrap=True))
+        sec = _Section("Monitor")
+        sec.col.addWidget(label("The screen the macro and the game open on.", "muted", wrap=True))
         box = QComboBox()
         current = self.host.current_screen_name()
         for i, screen in enumerate(QGuiApplication.screens()):
@@ -795,9 +784,9 @@ class SettingsSheet(FloatingDialog):
         sec.col.addWidget(label(f"Game size on this screen: {size[0]} x {size[1]}", "hint"))
         col.addWidget(sec)
 
-        sec2 = _Section("WINDOW")
-        top = ToggleRow("Keep on top when Roblox isn't docked",
-                        "While the game is docked both windows always stay on top together.",
+        sec2 = _Section("Window")
+        top = ToggleRow("Keep on top when the game isn't connected",
+                        "With the game connected it's always on top.",
                         bool(self.s.get("always_on_top", False)))
 
         def on_top(v):
@@ -808,10 +797,8 @@ class SettingsSheet(FloatingDialog):
         sec2.col.addWidget(top)
         col.addWidget(sec2)
 
-        sec3 = _Section("KEYBINDS")
-        sec3.col.addWidget(label("Click Rebind, then press the new key. These work anywhere - even while "
-                                 "Roblox has focus. Esc always closes a dialog or this panel and can't be "
-                                 "rebound.", "muted", wrap=True))
+        sec3 = _Section("Keybinds")
+        sec3.col.addWidget(label("Click Rebind, then press the new key. They work even while you're in the game.", "muted", wrap=True))
         self._keybind_chips = {}
 
         def _chip(text):
@@ -871,15 +858,13 @@ class SettingsSheet(FloatingDialog):
             r.addWidget(rebind)
             sec3.col.addLayout(r)
 
-        _rebind_row("keybind_start_stop", "f7", "Start / stop the bot", "Default: F7")
+        _rebind_row("keybind_start_stop", "f7", "Start / stop", "Default: F7")
         _rebind_row("keybind_record", "f8", "Start / stop recording", "Default: F8")
         _rebind_row("keybind_autoclicker", "f9", "Toggle the Autoclicker", "Default: F9")
         col.addWidget(sec3)
 
-        sec4 = _Section("AUTOCLICKER")
-        sec4.col.addWidget(label("Clicks a saved spot on an interval during a match, so a long/infinite run "
-                                 "doesn't idle-disconnect. Pauses itself during navigation, the lobby or a "
-                                 "disconnect, and picks back up once you're actually in a match.",
+        sec4 = _Section("Autoclicker")
+        sec4.col.addWidget(label("Clicks one spot every few minutes during a match, so Roblox doesn't kick you for being idle.",
                                  "muted", wrap=True))
         pos = self.s.get("autoclicker_pos")
         self._ac_pos_label = label(f"Position: {pos[0]}, {pos[1]}" if pos else "Position: not set", "hint")
@@ -952,7 +937,7 @@ class SettingsSheet(FloatingDialog):
 
         interval_spin.valueChanged.connect(on_interval)
 
-        ac_toggle = ToggleRow("Autoclicker is on", "Also toggled by its keybind above, from anywhere.",
+        ac_toggle = ToggleRow("Autoclicker is on", "You can also switch it with its key above.",
                               bool(config.AUTOCLICKER_ENABLED))
 
         def on_ac_toggle(v):
@@ -969,7 +954,7 @@ class SettingsSheet(FloatingDialog):
     # --- Advanced
 
     def _advanced(self, col):
-        sec_u = _Section("UPDATES")
+        sec_u = _Section("Updates")
         self._update_body = label("", "muted", wrap=True)
         sec_u.col.addWidget(self._update_body)
         u_row = QHBoxLayout()
@@ -1015,11 +1000,8 @@ class SettingsSheet(FloatingDialog):
         self._refresh_update_section()
         col.addWidget(sec_u)
 
-        sec_b = _Section("BACK UP YOUR DATA")
-        sec_b.col.addWidget(label("Saves your recordings, movement presets, challenge links and settings (not "
-                                  "your Discord link or bot token) to one zip on your Desktop - Restore puts them "
-                                  "back, on this PC or another one. Good habit before updating, "
-                                  "reinstalling Windows, or trying anything you're not sure about.",
+        sec_b = _Section("Back up your data")
+        sec_b.col.addWidget(label("Saves your recordings and settings to one file on your Desktop, so you can put them back later or on another PC. Your Discord link and token aren't included.",
                                   "muted", wrap=True))
         backup_btn = Button("Back up my data", "subtle", icon="download", height=34, font_px=12)
         backup_btn.setFocusPolicy(Qt.NoFocus)
@@ -1034,8 +1016,7 @@ class SettingsSheet(FloatingDialog):
         b_row.addWidget(restore_btn)
         b_row.addStretch(1)
         sec_b.col.addLayout(b_row)
-        sec_b.col.addWidget(label("New version? Extract it to a new folder and open it - it finds your old one and "
-                                  "offers to bring everything over. Or pick the old folder yourself:",
+        sec_b.col.addWidget(label("Coming from an older copy? The macro finds it and offers to bring everything over. Or pick its folder yourself:",
                                   "hint", wrap=True))
         bring_btn = Button("Bring over data from another folder…", "subtle", icon="download", height=34, font_px=12)
         bring_btn.setFocusPolicy(Qt.NoFocus)
@@ -1053,10 +1034,9 @@ class SettingsSheet(FloatingDialog):
         sec_b.col.addWidget(bring_btn, 0, Qt.AlignLeft)
         col.addWidget(sec_b)
 
-        sec = _Section("FILES")
+        sec = _Section("Files")
         path = logger.get_log_path() or "(no log file)"
-        sec.col.addWidget(label("Everything the bot does is written to a log file. If something goes wrong, "
-                                "that file and the debug screenshots are what to send.", "muted", wrap=True))
+        sec.col.addWidget(label("If something goes wrong, these are the files to send.", "muted", wrap=True))
         sec.col.addWidget(label(path, "hint", wrap=True))
         row = QHBoxLayout()
         for text, folder in (("Open logs", "logs"), ("Open debug shots", "debug"), ("Open recordings", "presets")):
@@ -1066,9 +1046,8 @@ class SettingsSheet(FloatingDialog):
         sec.col.addLayout(row)
         col.addWidget(sec)
 
-        sec_d = _Section("DEBUG TOOLS")
-        sec_d.col.addWidget(label("For working on your own recordings and coordinates without running a whole "
-                                  "farm loop. Dock Roblox first (Start once, or just let it auto-dock).",
+        sec_d = _Section("Debug tools")
+        sec_d.col.addWidget(label("Tools for making your own recordings. Open Roblox first.",
                                   "muted", wrap=True))
 
         cam_row = QHBoxLayout()
@@ -1094,28 +1073,17 @@ class SettingsSheet(FloatingDialog):
         sec_d.col.addLayout(cam_row)
 
         sec_d.col.addWidget(label(
-            "How to use them:\n"
-            "1. Fix camera - click it, then don't touch the mouse. It lines the camera up the same way a real "
-            "run would before placing units - handy for checking a zoom level, or getting the view right before "
-            "recording a macro.\n"
-            "2. Coordinate finder - click it, hover the exact spot in Roblox you need a number for (a fishing "
-            "spot, a button you're about to add), press Space. The two numbers it logs are what config.py and "
-            "the movement/fishing settings expect.\n"
-            "3. Debug screenshot - click it any time to save the current frame to the debug folder, at the size "
-            "and scale the bot is actually matching against - the same kind of file a stuck run saves "
-            "automatically, on demand.", "hint", wrap=True))
+            "Fix camera sets the view the same way a real run does. Use it before making a recording.\nCoordinate finder tells you the position of a spot: point at it and press Space.\nDebug screenshot saves a picture of the game, to send when something isn't recognised.", "hint", wrap=True))
         col.addWidget(sec_d)
 
-        sec_r = _Section("SOMETHING NOT WORKING?")
-        sec_r.col.addWidget(label("Makes one zip on your Desktop with the logs, the latest debug screenshots and your "
-                                  "screen details - everything needed to figure out a problem. Your Discord link is "
-                                  "left out, so it's safe to send.", "muted", wrap=True))
+        sec_r = _Section("Something not working?")
+        sec_r.col.addWidget(label("Makes one file on your Desktop with everything needed to find a problem. Your Discord link isn't in it, so it's safe to send.", "muted", wrap=True))
         report = Button("Make troubleshooting report", "accent", icon="download", height=36)
         report.clicked.connect(lambda: self.host.make_report())
         sec_r.col.addWidget(report)
         col.addWidget(sec_r)
 
-        sec2 = _Section("FIRST-RUN GUIDE")
+        sec2 = _Section("First-run guide")
         again = Button("Show the tutorial again", "subtle", height=34)
         again.clicked.connect(lambda: (self.accept(), QTimer.singleShot(250, self.host.open_welcome)))
         sec2.col.addWidget(again)

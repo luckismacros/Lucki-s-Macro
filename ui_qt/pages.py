@@ -79,7 +79,7 @@ class PresetPicker(StepCard):
 
         self.source = None
         if allow_auto:
-            self.source = Segmented([("auto", "Game's Auto Play"), ("rec", "My macro")], "auto")
+            self.source = Segmented([("auto", "Game's Auto Play"), ("rec", "My recording")], "auto")
             self.source.changed.connect(lambda _: self._on_source())
             self.body.addWidget(self.source)
 
@@ -90,7 +90,7 @@ class PresetPicker(StepCard):
         auto_col.setContentsMargins(0, 0, 0, 0)
         auto_col.setSpacing(2)
         auto_col.addWidget(label("Nothing to record - the game places them.", "hint", wrap=True))
-        to_macro = Button("Record my own macro instead  ›", "link", height=26, font_px=12, bold=False)
+        to_macro = Button("Use my own recording instead  ›", "link", height=26, font_px=12, bold=False)
         to_macro.clicked.connect(lambda: self.source.set_value("rec", emit=True))
         auto_col.addWidget(to_macro, 0, Qt.AlignLeft)
         self.body.addWidget(self.auto_hint)
@@ -384,7 +384,7 @@ class RunsCard(StepCard):
     queue_requested = Signal()
 
     def __init__(self, number, unit="match", unit_hint="", choices=None):
-        super().__init__(number, "How many runs")
+        super().__init__(number, "How many matches")
         self.unit = unit
         self.unit_hint = unit_hint
         choices = choices or [("0", "Forever"), ("50", "50"), ("999", "999"), ("custom", "Custom")]
@@ -399,7 +399,7 @@ class RunsCard(StepCard):
         self.spin.setValue(10)
         self.spin.setFixedWidth(96)
         row.addWidget(self.spin)
-        row.addWidget(field("runs"))
+        row.addWidget(field("matches"))
         row.addStretch(1)
         self.body.addWidget(self.custom_row)
         self.hint = label("", "hint", wrap=True)
@@ -419,13 +419,13 @@ class RunsCard(StepCard):
 
     def describe(self):
         v = self.value()
-        return "forever" if v == 0 else f"{v} run{'s' if v != 1 else ''}"
+        return "forever" if v == 0 else f"{v} time{'s' if v != 1 else ''}"
 
     def _sync(self, emit):
         self.custom_row.setVisible(self.choice.value() == "custom")
         v = self.value()
         if v == 0:
-            self.hint.setText("Keeps going until you press Stop.")
+            self.hint.setText("Plays until you press Stop.")
         else:
             plural = "es" if self.unit.endswith("h") else "s"
             suffix = f" {self.unit_hint}" if self.unit_hint else ""
@@ -455,6 +455,11 @@ class ModePage(QWidget):
     runs_unit_hint = "Wins and losses both count."
     runs_choices = None
 
+    @property
+    def needs_auto_start(self):
+        """Whether this mode relies on the game's own Auto Start and Auto Retry being on."""
+        return True
+
     def __init__(self, host):
         super().__init__()
         self.host = host
@@ -476,6 +481,8 @@ class ModePage(QWidget):
                                                 unit_hint=self.runs_unit_hint, choices=self.runs_choices))
             self.runs.changed.connect(self.emit_changed)
             self.runs.queue_requested.connect(lambda: self.host.add_to_queue(self))
+        for card in self.cards:
+            card.tuck_help()
         self.col.addStretch(1)
         if self.picker is not None:
             self.picker.changed.connect(self.changed.emit)
@@ -565,8 +572,8 @@ class StoryPage(ModePage):
         self.difficulty = Segmented([("Normal", "Normal"), ("Hard", "Hard")], "Normal")
         row.addWidget(self.difficulty, 1)
         c1.body.addLayout(row)
-        self.auto_next = ToggleRow("Climb to the next act on every win",
-                                   "Uses a recording with the same name on each act when there is one, Auto Play where there isn't.")
+        self.auto_next = ToggleRow("Go to the next act after every win",
+                                   "Uses your recording with the same name on each act. If an act has none, it uses the game's Auto Play.")
         c1.body.addWidget(self.auto_next)
         c1.set_done(True)
 
@@ -820,13 +827,13 @@ class PortalsPage(ModePage):
         c1.body.addWidget(self.banner)
         self.portal_box = combo([(p["label"], k) for k, p in config.PORTALS.items() if p["enabled"]])
         c1.body.addWidget(self.portal_box)
-        c1.body.addWidget(label("Always enters the best one of this kind you own.", "hint", wrap=True))
+        c1.body.addWidget(label("It always opens your best one.", "hint", wrap=True))
         c1.set_done(True)
 
         self.picker = self.add_card(PresetPicker(host, 2, "How units get placed", self.slot))
 
         c3 = self.add_card(StepCard(3, "Extras", label("optional", "hint")))
-        self.traitless = ToggleRow("Skip Traitless rewards", "Hovers each reward and never picks a Traitless one.", True)
+        self.traitless = ToggleRow("Skip Traitless rewards", "Never picks a reward with the Traitless tag.", True)
         self.traitless.toggled.connect(self.emit_changed)
         c3.body.addWidget(self.traitless)
         # Summer/Sovereign always fish - no toggle needed, since there's no real reason
@@ -843,8 +850,7 @@ class PortalsPage(ModePage):
         self.rod.toggled.connect(self.emit_changed)
         c3.body.addWidget(self.rod)
         self.fish_coords_label = label(
-            "Casts here after Start Game, and keeps re-casting at the same spot - always on for these "
-            "portals, no setup needed. Change it below only if your fishing spot sits somewhere else.",
+            "The macro fishes at this spot by itself. Only change it if your fishing spot is somewhere else.",
             "hint", wrap=True)
         c3.body.addWidget(self.fish_coords_label)
         self.fish_coords_row = QWidget()
@@ -1020,7 +1026,7 @@ class ExpeditionsPage(ModePage):
         c2.set_done(True)
 
         self.picker = self.add_card(PresetPicker(host, 3, "Unit placement", self.slot, allow_auto=False,
-                                                 trailing_text="needed here"))
+                                                 trailing_text="required"))
         zoom_row = QHBoxLayout()
         zoom_row.addWidget(field("Camera zoom-out"), 1)
         saved = host.user_settings.get("expedition_zoom_out_steps")
@@ -1148,23 +1154,21 @@ class BossRushPage(ModePage):
 
     def __init__(self, host):
         super().__init__(host)
-        c1 = self.add_card(StepCard(1, "Boss Rush"))
-        c1.body.addWidget(label("Always the same map and 6 gates, then the boss - clears them in "
-                                 "any order and repeats. There's no Auto Play here, so every fight "
-                                 "below needs its own recorded macro, and each gate needs its own "
-                                 "walk from the hub.", "hint", wrap=True))
+        c1 = self.add_card(StepCard(1, "Good to know"))
+        c1.body.addWidget(label("You need your own recordings for this one.", "muted", wrap=True))
+        c1.body.addWidget(label("This mode has no Auto Play, so every fight needs your own recording, and every gate needs a recorded walk to it.", "hint", wrap=True))
         c1.set_done(True)
 
-        self.gate_picker = self.add_card(PresetPicker(host, 2, "Gate macro", self._gate_slot,
-                                                       allow_auto=False, trailing_text="needed here"))
-        self.boss_picker = self.add_card(PresetPicker(host, 3, "Boss macro", self._boss_slot,
-                                                       allow_auto=False, trailing_text="needed here"))
+        self.gate_picker = self.add_card(PresetPicker(host, 2, "Gate fights", self._gate_slot,
+                                                       allow_auto=False, trailing_text="required"))
+        self.boss_picker = self.add_card(PresetPicker(host, 3, "Boss fight", self._boss_slot,
+                                                       allow_auto=False, trailing_text="required"))
 
         self.walk_pickers = {}
         for gate_number in range(1, config.BOSSRUSH_TOTAL_GATES + 1):
             picker = self.add_card(PresetPicker(
                 host, 3 + gate_number, f"Gate {gate_number} walk",
-                (lambda n=gate_number: self._walk_slot(n)), allow_auto=False, trailing_text="walk only"))
+                (lambda n=gate_number: self._walk_slot(n)), allow_auto=False, trailing_text="walk"))
             self.walk_pickers[gate_number] = picker
 
         for picker in (self.gate_picker, self.boss_picker, *self.walk_pickers.values()):
@@ -1191,7 +1195,7 @@ class BossRushPage(ModePage):
             picker.refresh_list(force=True)
 
     def checks(self):
-        rows = [("Gate macro", *self.gate_picker.check()), ("Boss macro", *self.boss_picker.check())]
+        rows = [("Gate fights", *self.gate_picker.check()), ("Boss fight", *self.boss_picker.check())]
         for gate_number, picker in self.walk_pickers.items():
             state, detail = picker.check()
             rows.append((f"Gate {gate_number} walk", state, detail))
@@ -1208,10 +1212,10 @@ class BossRushPage(ModePage):
         return name
 
     def run_spec(self):
-        gate_name = self._require(self.gate_picker, "gate macro")
-        boss_name = self._require(self.boss_picker, "boss macro")
+        gate_name = self._require(self.gate_picker, "gate fight")
+        boss_name = self._require(self.boss_picker, "boss fight")
         walk_names = {n: self._require(p, f"gate {n} walk") for n, p in self.walk_pickers.items()}
-        fields = [("Gamemode", "Boss Rush"), ("Gate macro", gate_name), ("Boss macro", boss_name)]
+        fields = [("Gamemode", "Boss Rush"), ("Gate fights", gate_name), ("Boss fight", boss_name)]
         return "run_boss_rush", (gate_name, boss_name, walk_names), fields
 
     def summary(self):
@@ -1269,7 +1273,7 @@ class MonsterClashPage(ModePage):
         c1.set_done(True)
 
         self.walk_picker = self.add_card(PresetPicker(host, 2, "Walk to the helicopter", self._walk_slot,
-                                                       allow_auto=False, trailing_text="walk only"))
+                                                       allow_auto=False, trailing_text="walk"))
         self.walk_picker.body.addWidget(label("Record it from where the stage spawns you: Record (F8), walk "
                                               "with W/A/S/D to the X where the helicopter lands, F8 again. "
                                               "Don't place anything.", "hint", wrap=True))
@@ -1342,6 +1346,7 @@ class OthersPage(ModePage):
     The Halloween Event is on the Events page.
     """
     key = "others"
+    needs_auto_start = property(lambda self: self.mode.value() == "gem")
     _MODES = [("gem", "Gem Farm"), ("sharkfang", "Sharkfang"), ("sho", "Sho"), ("falcon", "Falcon")]
     _FALCON_SOULS = [("sacrifice", "Sacrificed"), ("redemption", "Redeemed"), ("both", "Both")]
     runs_unit_hint = ("Gem Farm: each win is about 100 gems. "
@@ -1355,19 +1360,17 @@ class OthersPage(ModePage):
 
     def __init__(self, host):
         super().__init__(host)
-        c1 = self.add_card(StepCard(1, "What to farm"))
+        c1 = StepCard(1, "What to farm")
+        c1.setParent(self)
+        c1.hide()                       # the Pick screen chooses; this only holds the choice
         self.mode = Segmented(self.shown_modes(), "gem")
         self.mode.changed.connect(self._on_mode)
         c1.body.addWidget(self.mode)
         c1.set_done(True)
 
-        self.gem_card = self.add_card(StepCard(2, "Gem Farm"))
-        self.gem_card.body.addWidget(label("King's Tomb - Master stage, on the game's Auto Play. About 100 gems "
-                                           "every 40-50 seconds.", "muted", wrap=True))
-        self.gem_card.body.addWidget(label("In the game, turn Auto Start and Auto Retry ON first. The macro goes "
-                                           "Play › Story › King's Tomb › Master, turns Auto Play on, and from then on "
-                                           "just keeps it going: reconnects if you get disconnected, and clicks every "
-                                           "few minutes so Roblox doesn't kick you for being idle.", "hint", wrap=True))
+        self.gem_card = self.add_card(StepCard(2, "Good to know"))
+        self.gem_card.body.addWidget(label("Plays King's Tomb on Master with the game's Auto Play.", "muted", wrap=True))
+        self.gem_card.body.addWidget(label("Turn Auto Start and Auto Retry ON in the game first. The macro joins the stage and keeps it going. If you get disconnected, it joins again.", "hint", wrap=True))
         self.gem_card.set_done(True)
 
         self.shark_card = self.add_card(StepCard(2, "Sharkfang", label("limited event", "hint")))
@@ -1408,47 +1411,34 @@ class OthersPage(ModePage):
         self.shark_card.body.addWidget(coords)
         self.shark_card.set_done(True)
 
-        self.sho_card = self.add_card(StepCard(2, "Sho"))
-        self.sho_card.body.addWidget(label("The Infernal story stage on the game's Auto Play, for Torn Photos. "
-                                           "16 Torn Photos = 1 Sho.", "muted", wrap=True))
+        self.sho_card = self.add_card(StepCard(2, "Good to know"))
+        self.sho_card.body.addWidget(label("Collects Torn Photos on the Infernal stage. 16 photos make 1 Sho.", "muted", wrap=True))
         self.sho_card.body.addWidget(label(
-            "In the game, turn Auto Start and Auto Retry OFF first. The macro goes Play › Story › the map with the "
-            "Infernal tag › the fire stage, plays it on Auto Play and repeats it, counting the Torn Photos. After 16 "
-            "(or when the Torn Photo reward shows the red limit warning) it goes to Flaming Monastery Act 1, walks "
-            "to the NPC with your recording below, presses E and turns the photos in - then starts farming again.",
+            "Turn Auto Start and Auto Retry OFF in the game first. The macro plays the Infernal stage and counts your Torn Photos. At 16, it walks to the NPC with your recording below, trades them in and goes back to farming.",
             "hint", wrap=True))
         self.sho_card.set_done(True)
 
-        self.falcon_card = self.add_card(StepCard(2, "Broken Falcon"))
-        self.falcon_card.body.addWidget(label("The Eclipse story stage on the game's Auto Play, for souls. 10 a match, "
-                                              "150 of a kind finish the quest.", "muted", wrap=True))
+        self.falcon_card = self.add_card(StepCard(2, "Which souls"))
+        self.falcon_card.body.addWidget(label("Collects about 10 souls a match. 150 of a kind finish the quest.", "muted", wrap=True))
         self.falcon_card.body.addWidget(field("Souls to farm"))
         self.falcon_souls = Segmented(self._FALCON_SOULS, "sacrifice")
         self.falcon_souls.changed.connect(self.emit_changed)
         self.falcon_card.body.addWidget(self.falcon_souls)
         self.falcon_card.body.addWidget(label(
-            "Start the Falcon Questline yourself first. The macro counts your souls in the Items window, plays the "
-            "map with the Eclipse tag and picks the upgrade cards of your kind. At 150 it goes to Crimson Shore Act 1, "
-            "walks to the Broken Falcon with your recording below, hands them in, restarts the quest and farms again. "
-            "Both: 150 Sacrificed, then 150 Redeemed, then one trip. Auto Start and Auto Retry can be on or off; with "
-            "Auto Retry off, leaving for the NPC is quicker.", "hint", wrap=True))
+            "Start the Falcon quest yourself first. The macro plays the Eclipse stage and counts your souls. At 150, it walks to the Broken Falcon with the recording below, hands them in, restarts the quest and farms again. With Both, it collects 150 of each before going.", "hint", wrap=True))
         self.falcon_card.set_done(True)
 
         self.walk_picker = self.add_card(PresetPicker(host, 3, "Walk to the NPC", self._walk_slot,
-                                                       allow_auto=False, trailing_text="walk only"))
+                                                       allow_auto=False, trailing_text="walk"))
         self.walk_picker.body.addWidget(label(
-            "Record it on Flaming Monastery Act 1, from where the stage spawns you, before pressing Start Game: "
-            "Fix camera first, then Record (F8), walk with W/A/S/D until you're right next to the NPC, F8 again. "
-            "Don't press E - the macro does that.", "hint", wrap=True))
+            "To record: join Flaming Monastery Act 1 and don't press Start Game. Click Fix camera, press F8, walk right up to the NPC, then press F8 again. Don't press E, the macro does that.", "hint", wrap=True))
         self.walk_picker.changed.connect(self.emit_changed)
 
         # Its own picker: each farm keeps its own chosen walk.
-        self.falcon_walk = self.add_card(PresetPicker(host, 3, "Walk to the Broken Falcon", self._falcon_walk_slot,
-                                                      allow_auto=False, trailing_text="walk only"))
+        self.falcon_walk = self.add_card(PresetPicker(host, 3, "Walk to the NPC", self._falcon_walk_slot,
+                                                      allow_auto=False, trailing_text="walk"))
         self.falcon_walk.body.addWidget(label(
-            "Record it on Crimson Shore Act 1, from where the stage spawns you, before pressing Start Game: "
-            "Fix camera first, then Record (F8), walk with W/A/S/D until the Broken Falcon shows \"E Interact\", F8 "
-            "again. Don't press E - the macro does that.", "hint", wrap=True))
+            "To record: join Crimson Shore Act 1 and don't press Start Game. Click Fix camera, press F8, walk until you see \"E Interact\", then press F8 again. Don't press E, the macro does that.", "hint", wrap=True))
         self.falcon_walk.changed.connect(self.emit_changed)
         self.finish()
         self._on_mode()
@@ -1577,11 +1567,12 @@ class EventsPage(ModePage):
     back (see MainWindow._restore_ui_state and QueuePage.restore).
     """
     key = "events"
-    runs_unit_hint = "Winter: each restart at the wave you picked, and each match that ended before it."
+    runs_unit_hint = "Each match counts as one."
 
     _MODES = [(key, text) for key, text in (("winter", "Winter Event"), ("halloween", "Halloween"))
               if key not in config.HIDDEN_FARMS]
-    _WAVES = [("25", "Wave 25"), ("50", "Wave 50"), ("75", "Wave 75"), ("100", "Wave 100")]     # winter.WAVES
+    needs_auto_start = False
+    _WAVES = [("25", "25"), ("50", "50"), ("75", "75"), ("100", "100")]     # winter.WAVES
     _DEFAULT_WAVE = "25"
     MOVED_FROM_OTHERS = ("halloween",)
     _BOSS_HEATS = [("5", "Heat 5"), ("6", "Heat 6"), ("7", "Heat 7")]     # halloween.BOSS_HEATS
@@ -1589,24 +1580,29 @@ class EventsPage(ModePage):
 
     def __init__(self, host):
         super().__init__(host)
-        c1 = self.add_card(StepCard(1, "Which event"))
+        c1 = StepCard(1, "Which event")
+        c1.setParent(self)
+        c1.hide()                       # the Pick screen chooses; this only holds the choice
         self.mode = Segmented(self._MODES, self._MODES[0][0])
         self.mode.changed.connect(self._on_mode)
         c1.body.addWidget(self.mode)
         c1.set_done(True)
 
-        self.winter_card = self.add_card(StepCard(2, "Winter Event", label("limited event", "hint")))
-        self.winter_card.body.addWidget(label("The Winter Event stage on the game's Auto Play, restarted as soon as "
-                                              "the wave you want is done.", "muted", wrap=True))
-        self.winter_card.body.addWidget(field("Reset at"))
+        self.winter_card = self.add_card(StepCard(2, "When a match ends"))
+        self.winter_hint = label("", "muted", wrap=True)
+        self.winter_card.body.addWidget(self.winter_hint)
+        self.use_wave = ToggleRow("Let the macro restart it", None, False)
+        self.use_wave.toggled.connect(self._on_use_wave)
+        self.winter_card.body.addWidget(self.use_wave)
+        self.wave_label = field("Restart after wave")
+        self.winter_card.body.addWidget(self.wave_label)
         self.wave = Segmented(self._WAVES, self._DEFAULT_WAVE)
         self.wave.changed.connect(self.emit_changed)
         self.winter_card.body.addWidget(self.wave)
         self.winter_card.body.addWidget(label(
-            "It restarts 3 waves later (wave 28 for 25), so the rewards are in. The macro joins (Events › Winter Event "
-            "› Event Gamemode › Select Stage › Start), turns Auto Play on and presses Start Game. A match that's "
-            "already running when it gets there is restarted first. If your team loses before the wave, it clicks "
-            "Repeat Stage.", "hint", wrap=True))
+            "Off: set the wave in the game itself. The macro joins, turns Auto Play on and keeps it going. If Auto Start or "
+            "Auto Retry is off, it presses the buttons for you. On: the macro restarts the match at wave 28, 53, 78 or "
+            "102, a little after the one you pick, so you get the rewards.", "hint", wrap=True))
         self.winter_card.set_done(True)
 
         self.halloween_card = self.add_card(StepCard(2, "Halloween Event", label("limited event", "hint")))
@@ -1636,8 +1632,17 @@ class EventsPage(ModePage):
     def _on_mode(self, *_):
         mode = self.mode.value()
         self.winter_card.setVisible(mode == "winter")
+        self._on_use_wave()
         self.halloween_card.setVisible(mode == "halloween")
         self._on_auto_buy()
+
+    def _on_use_wave(self, *_):
+        on = self.use_wave.isChecked()
+        self.wave_label.setVisible(on)
+        self.wave.setVisible(on)
+        self.winter_hint.setText("The macro restarts just after this wave." if on else
+                                 "The game ends the match at the wave you set in the game.")
+        self.emit_changed()
 
     def _on_auto_buy(self, *_):
         # Auto-buy buys as soon as it can, so a Heat to pick only exists without it.
@@ -1654,26 +1659,30 @@ class EventsPage(ModePage):
 
     def run_spec(self):
         if self.mode.value() == "winter":
-            wave = int(self.wave.value())
-            return "run_winter", (wave,), [("Gamemode", "Winter Event"), ("Reset", f"after wave {wave}")]
+            wave = int(self.wave.value()) if self.use_wave.isChecked() else 0
+            return "run_winter", (wave,), [("Gamemode", "Winter Event"),
+                                           ("Ends", f"restarted after wave {wave}" if wave else "by the game")]
         heat, auto = self._boss_heat(), self.auto_buy.isChecked()
         boss = "Forge auto-buy at Heat 5" if auto else f"macro buys at Heat {heat}"
         return "run_halloween", (heat, auto), [("Gamemode", "Halloween Event"), ("Boss", f"Final Boss - {boss}")]
 
     def summary(self):
         if self.mode.value() == "winter":
-            return f"Winter Event - reset after wave {self.wave.value()}"
+            return (f"Winter Event - restart after wave {self.wave.value()}" if self.use_wave.isChecked()
+                    else "Winter Event - the game ends each match")
         if self.auto_buy.isChecked():
             return "Halloween Event - Final Boss by the Forge's auto-buy, Repeat Stage"
         return f"Halloween Event - Final Boss at Heat {self.boss_heat.value()}, Repeat Stage"
 
     def state(self):
-        return {"mode": self.mode.value(), "wave": self.wave.value(), "boss_heat": self.boss_heat.value(), "auto_buy": self.auto_buy.isChecked()}
+        return {"mode": self.mode.value(), "wave": self.wave.value(), "use_wave": self.use_wave.isChecked(),
+                "boss_heat": self.boss_heat.value(), "auto_buy": self.auto_buy.isChecked()}
 
     def restore(self, data):
         if data.get("mode") in dict(self._MODES):
             self.mode.set_value(data["mode"], animate=False)
         wave = str(data.get("wave", self._DEFAULT_WAVE))
+        self.use_wave.setChecked(bool(data.get("use_wave", False)))
         self.wave.set_value(wave if wave in dict(self._WAVES) else self._DEFAULT_WAVE, animate=False)
         # Settings and queue steps saved before this choice existed have no Heat: the default.
         heat = str(data.get("boss_heat", self._DEFAULT_BOSS_HEAT))
@@ -1690,26 +1699,24 @@ class RiftPage(ModePage):
     on afterwards; Start on this page does only rifts. `options` is what the engine reads.
     """
     key = "rift"
+    needs_auto_start = False
     runs_unit = "rift"
-    runs_unit_hint = "Only for Start on this page."
+    runs_unit_hint = "Only when you press Start on this screen."
 
     def __init__(self, host):
         super().__init__(host)
         self.options = (False, None)
-        c1 = self.add_card(StepCard(1, "Hourly rift"))
-        self.hourly = ToggleRow("Do the rifts every hour",
-                                "While anything else is being farmed: at X:59:30 the macro leaves it, waits for the rift "
-                                "in the lobby, plays the rifts and goes back to farming.", False)
+        c1 = self.add_card(StepCard(1, "The rift"))
+        self.hourly = ToggleRow("Do the rift every hour",
+                                "Works with any other farm: it leaves just before each hour, plays the rift twice, then goes back to farming.", False)
         self.hourly.toggled.connect(self._changed)
         c1.body.addWidget(self.hourly)
-        c1.body.addWidget(label("The match being played at X:59:30 is left. Start on this page does only the rifts and "
-                                "waits in the lobby in between.", "hint", wrap=True))
+        c1.body.addWidget(label("The match you're in just before the hour is left. If you press Start on this screen, it only does rifts and waits in the lobby in between.", "hint", wrap=True))
         c1.set_done(True)
         self.walk_picker = self.add_card(PresetPicker(host, 2, "Walk to the rift", self._walk_slot,
-                                                      allow_auto=False, trailing_text="walk only"))
+                                                      allow_auto=False, trailing_text="walk"))
         self.walk_picker.body.addWidget(label(
-            "'Default' comes with the macro. If it misses the rift, record your own in the lobby, from the spot where you appear when you join: Fix camera first, then Record (F8), "
-            "walk with W/A/S/D to where \"E Join Rift\" shows up, F8 again. Don't press E - the macro does that.",
+            "The walk called \"default\" comes with the macro. If it misses the rift, record your own: stand where you appear in the lobby, click Fix camera, press F8, walk until you see \"E Join Rift\", then press F8 again. Don't press E, the macro does that.",
             "hint", wrap=True))
         self.walk_picker.changed.connect(self._changed)
         self.finish()
@@ -1769,9 +1776,12 @@ class QueueRow(QWidget):
         row.addWidget(num, 0, Qt.AlignTop)
         texts = QVBoxLayout()
         texts.setSpacing(0)
-        mode_label = config.GAMEMODES.get(item.get("mode"), {}).get("label", item.get("mode", "?"))
-        texts.addWidget(label(f"{mode_label} · {item.get('runs_text', '')}", "title"))
-        texts.addWidget(label(item.get("summary", ""), "hint", wrap=True))
+        from .home import PICKS
+        sub = (item.get("state") or {}).get("mode")
+        same = [p for p in PICKS if p.page == item.get("mode")]
+        mode_label = next((p.title for p in same if p.sub == sub), same[0].title if same else item.get("mode", "?"))
+        texts.addWidget(label(mode_label, "title", wrap=True))
+        texts.addWidget(label(f"{item.get('runs_text', '')} · {item.get('summary', '')}", "hint", wrap=True))
         row.addLayout(texts, 1)
         for icon, fn, enabled, tip in (
             ("chevron_up", lambda: on_move(index, -1), index > 0, "Move up"),
@@ -1793,6 +1803,7 @@ class QueuePage(ModePage):
     mode's How many runs card.
     """
     key = "queue"
+    needs_auto_start = False
 
     def __init__(self, host):
         super().__init__(host)
@@ -1803,8 +1814,7 @@ class QueuePage(ModePage):
         self.list_col.setContentsMargins(0, 0, 0, 0)
         self.list_col.setSpacing(10)
         c1.body.addWidget(self.list_host)
-        self.empty = label("Nothing queued yet. Set up a mode (Portals, Challenges...), choose its number of runs, "
-                           "then press “Add to queue” on its How many runs card.", "hint", wrap=True)
+        self.empty = label("Empty. Press “Add to queue” on any farm's screen to add it.", "hint", wrap=True)
         c1.body.addWidget(self.empty)
         self.clear_btn = Button("Clear queue", "ghost", icon="trash", height=30, font_px=12)
         self.clear_btn.clicked.connect(self.clear)
@@ -1814,8 +1824,7 @@ class QueuePage(ModePage):
         self.repeat = ToggleRow("Start again from the top", "Off: stop after the last step.", False)
         self.repeat.toggled.connect(self.emit_changed)
         c2.body.addWidget(self.repeat)
-        c2.body.addWidget(label("Beta - between steps the bot goes back to the lobby before starting the next "
-                                "mode. If it can't find the way, the queue stops and Activity says where.",
+        c2.body.addWidget(label("The macro goes back to the lobby between steps. If it can't get there, the queue stops and tells you where.",
                                 "hint", wrap=True))
         self.skip_stuck = ToggleRow("Skip a step that gets stuck", "Off: a stuck step ends the whole queue.", False)
         self.skip_stuck.toggled.connect(self.emit_changed)
@@ -1853,6 +1862,7 @@ class QueuePage(ModePage):
         while self.list_col.count():
             w = self.list_col.takeAt(0).widget()
             if w is not None:
+                w.hide()          # or it shows through the new rows until Qt deletes it
                 w.deleteLater()
         for i, item in enumerate(self.items):
             self.list_col.addWidget(QueueRow(i, item, len(self.items), self._move, self._remove))
@@ -1880,7 +1890,7 @@ class QueuePage(ModePage):
 
     def run_spec(self):
         if not self.items:
-            raise ValueError("The queue is empty. Add steps with “Add to queue” on any mode's How many runs card.")
+            raise ValueError("The queue is empty. Add steps with “Add to queue” on any farm's How many matches card.")
         return "queue", (), None
 
     def summary(self):

@@ -226,6 +226,8 @@ class BotEngine:
         self.paused = self._pause_pending = self.pause_reached = False
         self._rift_pending, self._rift_done, self._rift_active = None, None, False
         self.apply_run_behavior_settings()
+        from modules import progress
+        progress.clear()
         SESSION.start()
         self._nav_failures = 0
         # A fresh press of Start begins outside the rift; only a Never Stop restart (which
@@ -2098,14 +2100,14 @@ class BotEngine:
             _intro=f"Halloween Event - the event stage on Auto Play; {how}, then Repeat Stage (or carries on when the "
                    f"game's Auto Retry restarted it). Auto Start and Auto Retry can be on or off.")
 
-    def run_winter(self, wave=25):
-        """Winter Event (Events page, LIMITED): Auto Play up to the picked wave, restart - modules/winter.py."""
-        from modules.winter import WinterRunner, RESET_AFTER
+    def run_winter(self, wave=0):
+        """Winter Event (Events page, LIMITED): Auto Play; restarted at the picked wave, or 0 = the game ends it."""
+        from modules.winter import WinterRunner, RESET_AT
+        how = (f"restarted at wave {RESET_AT[wave]}, so you get wave {wave}'s rewards." if wave in RESET_AT
+               else "the game ends each match. Start and Repeat Stage are pressed when the game doesn't do it itself.")
         return self.run_monster_clash(
             "farm", None, _label="Winter Event",
-            _runner_factory=lambda sp: WinterRunner(wave, set_phase=sp),
-            _intro=f"Winter Event - the event stage on Auto Play; restarted at wave {wave + RESET_AFTER}, so wave "
-                   f"{wave}'s rewards are in. A match already running is restarted first.")
+            _runner_factory=lambda sp: WinterRunner(wave, set_phase=sp), _intro=f"Winter Event on Auto Play: {how}")
 
     def _supervised_run(self, target, args):
         """

@@ -31,7 +31,7 @@ from engine import BotEngine
 from vision import clear_template_cache as vision_cache_clear
 from modules.stage_recorder import StageRecorder
 from modules.stats import SESSION, format_duration
-from modules import health, notify, preset_core, lobby
+from modules import health, notify, preset_core, lobby, progress
 from input_controller import (
     focus_roblox_window, roblox_is_running, recover_orphaned_pin, roblox_answers,
 )
@@ -39,9 +39,11 @@ from input_controller import (
 from . import theme, dialogs, docking, phases, brand
 from .pages import PAGE_CLASSES, OthersPage
 from .widgets import (
-    NavList, Button, IconButton, StatusPill, Card, CheckRow, StatCard, ActivityBar, SwapColumn,
+    Button, IconButton, StatusPill, Card, FixRow, StatCard, SwapColumn, FadeStack,
     Toast, PulseDot, VScroll, label, icon_pixmap, add_shadow,
 )
+from .art import ArtBanner
+from .home import PickView, RunView, SlideStack, Guide, pick_for
 
 NAV = [
     ("story", "Story", "story"), ("raids", "Raids", "raids"), ("challenges", "Challenges", "challenges"),
@@ -98,7 +100,7 @@ class GameSlot(QWidget):
         self.text = label("", "muted", wrap=True)
         self.text.setAlignment(Qt.AlignCenter)
         self.card.body.addWidget(self.text)
-        self.action = Button("Dock Roblox", "accent", icon="monitor", height=38)
+        self.action = Button("Connect Roblox", "accent", icon="monitor", height=38)
         self.action.setFixedWidth(200)
         row = QHBoxLayout()
         row.setAlignment(Qt.AlignCenter)
@@ -305,66 +307,47 @@ class MainWindow(QMainWindow):
         col.addLayout(brand)
         self._style_logo()
 
-        col.addSpacing(6)
-        col.addWidget(label("WHAT TO FARM", "section"))
-        self.nav = NavList([(k, t, i, config.GAMEMODES.get(k, {}).get("enabled", True))
-                            for k, t, i in NAV if not config.mode_hidden(k)])
+        # Three screens in the same place: pick a mode, set it up, watch it run (home.py).
+        self.nav = PickView()
         self.nav.changed.connect(self._on_nav)
-        col.addWidget(self.nav)
+        self.nav.picked.connect(self._on_pick)
+        self.setup_view = self._build_setup()
+        self.run_view = RunView()
+        self.run_view.leave.connect(self._leave_run_view)
+        self.now_title, self.now_detail = self.run_view.title, self.run_view.detail
+        self.now_dot, self.now_bar = self.run_view.dot, self.run_view.sweep
+        self.views = SlideStack()
+        for view in (self.nav, self.setup_view, self.run_view):
+            self.views.add(view)
+        col.addSpacing(2)
+        col.addWidget(self.views, 1)
 
-        col.addSpacing(6)
-        setup_head = QHBoxLayout()
-        setup_head.addWidget(label("SETUP", "section"), 1)
-        self.setup_hint = label("", "hint")
-        setup_head.addWidget(self.setup_hint)
-        col.addLayout(setup_head)
-
-        scroll = VScroll()
-        inner = QWidget()
-        inner_col = QVBoxLayout(inner)
-        inner_col.setContentsMargins(0, 0, 4, 0)
-        inner_col.setSpacing(14)
-        self.page_stack = SwapColumn()
-        self.pages = {}
-        for key, cls in PAGE_CLASSES.items():
-            page = cls(self)
-            page.changed.connect(self._on_page_changed)
-            self.page_stack.addWidget(page)
-            self.pages[key] = page
-        inner_col.addWidget(self.page_stack)
-
-        ready = QVBoxLayout()
-        ready.setSpacing(8)
-        ready.addWidget(label("READY CHECK", "section"))
-        self.ready_card = Card("cardSunken", margins=(12, 10, 12, 10), spacing=7)
-        self.ready_rows = {}
-        ready.addWidget(self.ready_card)
-        inner_col.addLayout(ready)
-        inner_col.addStretch(1)
-        scroll.setWidget(inner)
-        col.addWidget(scroll, 1)
-
+        self.start_hint = label("", "hint", wrap=True)
+        self.start_hint.setAlignment(Qt.AlignCenter)
+        col.addWidget(self.start_hint)
         self.start_btn = Button("Start", "success", icon="play", key_hint="F7", height=50, font_px=15)
         self.start_btn.setToolTip("F7 starts and stops it from anywhere - even while you're clicked into Roblox")
         self.start_btn.clicked.connect(self.toggle_run)
         # Pause / Resume - only while a run is going (see BotEngine.pause).
         self.pause_btn = Button("Pause", "ghost", icon="pause", height=50, font_px=15)
-        self.pause_btn.setToolTip("Holds the run without ending it: release Roblox, fix something, dock it again, "
-                                  "then Resume - it carries on from wherever the game is")
+        self.pause_btn.setToolTip("Stops for a moment so you can use the game. "
+                                  "Resume carries on from wherever the game is.")
         self.pause_btn.clicked.connect(self.toggle_pause)
         self.pause_btn.hide()
-        run_row = QHBoxLayout()
+        self.run_row = QWidget()
+        run_row = QHBoxLayout(self.run_row)
+        run_row.setContentsMargins(0, 0, 0, 0)
         run_row.setSpacing(8)
         run_row.addWidget(self.start_btn, 3)
         run_row.addWidget(self.pause_btn, 2)
-        col.addLayout(run_row)
+        col.addWidget(self.run_row)
 
         foot = QHBoxLayout()
         foot.setSpacing(2)
         for icon, text, fn, tip in (
-            ("settings", "Settings", lambda: self.open_settings(), "Run behavior, Discord alerts, look, monitor"),
+            ("settings", "Settings", lambda: self.open_settings(), "Limits, Discord, colours and more"),
             ("help", "Help", lambda: self.open_welcome(), "Show the quick guide again"),
-            ("release", "Release", lambda: self.release_roblox(), "Give Roblox back its normal window without quitting"),
+            ("release", "Free game", lambda: self.release_roblox(), "Lets go of the Roblox window without closing the macro"),
         ):
             b = IconButton(icon, text)
             b.setToolTip(tip)
@@ -377,6 +360,75 @@ class MainWindow(QMainWindow):
         foot.addWidget(quit_btn)
         col.addLayout(foot)
         return side
+
+    def _build_setup(self):
+        view = QWidget()
+        col = QVBoxLayout(view)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(10)
+        back = Button("All farms", "ghost", icon="chevron_left", height=34)
+        back.clicked.connect(lambda: self.show_view(self.nav))
+        col.addWidget(back)
+        self.setup_banner = ArtBanner(76)
+        col.addWidget(self.setup_banner)
+        self.setup_name = label("", "h2")
+        col.addWidget(self.setup_name)
+        self.setup_line = label("", "muted", wrap=True)
+        col.addWidget(self.setup_line)
+
+        scroll = VScroll()
+        inner = QWidget()
+        inner_col = QVBoxLayout(inner)
+        inner_col.setContentsMargins(0, 0, 4, 0)
+        inner_col.setSpacing(12)
+        # Only what still needs doing. Everything fine = nothing here.
+        self.ready_card = Card("cardSunken", margins=(12, 11, 12, 11), spacing=9)
+        self.ready_rows = {}
+        self.ready_card.hide()
+        inner_col.addWidget(self.ready_card)
+        self.page_stack = SwapColumn()
+        self.pages = {}
+        for key, cls in PAGE_CLASSES.items():
+            page = cls(self)
+            page.changed.connect(self._on_page_changed)
+            self.page_stack.addWidget(page)
+            self.pages[key] = page
+        inner_col.addWidget(self.page_stack)
+        inner_col.addStretch(1)
+        scroll.setWidget(inner)
+        self.setup_scroll = scroll
+        col.addWidget(scroll, 1)
+        return view
+
+    def show_view(self, view):
+        """Slides to the Pick, Set up or Running screen."""
+        self.views.go(view)
+        picking = view is self.nav
+        self.run_row.setVisible(not picking)
+        self.start_hint.setVisible(view is self.setup_view)
+        self.guide.set_step(0 if picking else 1 if self._blocking() else 2)
+
+    def _leave_run_view(self):
+        if self.engine.running or (getattr(self, "_queue", None) or {}).get("active"):
+            return
+        self._phase_code = "IDLE"
+        self._show_idle()
+
+    def _show_header(self, page):
+        pick = pick_for(page)
+        category, key = pick.art or ("", "")
+        self.setup_banner.set_art(category, key, pick.title)
+        self.setup_name.setText(pick.title)
+        self.setup_name.setVisible(not pick.art)
+        self.setup_line.setText(pick.line + ".")
+        self.nav.mark(pick)
+
+    def _on_pick(self, pick):
+        """A card on the Pick screen: its page, with that page's own choice made."""
+        page = self.pages[pick.page]
+        if pick.sub and page.mode.value() != pick.sub:
+            page.mode.set_value(pick.sub, emit=True, animate=False)
+        self.nav.select(pick.page, emit=True)
 
     def _style_logo(self):
         pix = QPixmap(brand.LOGO_PATH)
@@ -408,36 +460,28 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(14, 14, 14, 14)
         row.setSpacing(12)
 
-        now = Card("card", margins=(16, 13, 16, 14), spacing=4)
-        now.setFixedWidth(380)
-        head = QHBoxLayout()
-        head.addWidget(label("RIGHT NOW", "section"), 1)
-        self.now_dot = PulseDot(theme.TEXT_DIM, False, size=14, dot=7)
-        head.addWidget(self.now_dot)
-        now.body.addLayout(head)
-        self.now_title = label("Ready when you are", "big", wrap=True)
-        now.body.addWidget(self.now_title)
-        self.now_detail = label("", "muted", wrap=True)
-        now.body.addWidget(self.now_detail)
-        now.body.addStretch(1)
-        self.now_bar = ActivityBar()
-        now.body.addWidget(self.now_bar)
-        row.addWidget(now)
-
         self.stats = {}
-        for key, title in (("time", "Running for"), ("matches", "Matches"), ("wl", "Won / lost"),
-                           ("rate", "Win rate"), ("restarts", "Auto-restarts")):
+        numbers = QWidget()
+        nrow = QHBoxLayout(numbers)
+        nrow.setContentsMargins(0, 0, 0, 0)
+        nrow.setSpacing(12)
+        for key, title in (("time", "Running for"), ("matches", "Matches"), ("wl", "Won / lost"), ("rate", "Win rate")):
             card = StatCard(title)
             card.setMinimumWidth(128)
-            card.setMaximumWidth(170)
-            row.addWidget(card)
+            nrow.addWidget(card, 1)
             self.stats[key] = card
+        self.guide = Guide()
+        self.strip_stack = FadeStack()
+        self.strip_stack.addWidget(self.guide)
+        self.strip_stack.addWidget(numbers)
+        self._numbers = numbers
+        row.addWidget(self.strip_stack, 3)
 
         act = Card("card", margins=(14, 12, 10, 10), spacing=6)
         act.setMinimumWidth(260)
         ahead = QHBoxLayout()
-        ahead.addWidget(label("ACTIVITY", "section"), 1)
-        self.log_toggle = IconButton("log", "Full log")
+        ahead.addWidget(label("What happened", "section"), 1)
+        self.log_toggle = IconButton("log", "Details")
         self.log_toggle.setFixedHeight(24)
         self.log_toggle.clicked.connect(self._toggle_log)
         ahead.addWidget(self.log_toggle)
@@ -446,7 +490,7 @@ class MainWindow(QMainWindow):
         self.activity = QListWidget()
         self.activity.setStyleSheet("QListWidget::item { padding: 2px 0; }")
         self.activity.setWordWrap(False)
-        self.activity_empty = label("Nothing yet. Each step the bot takes is written here in plain words.", "hint", wrap=True)
+        self.activity_empty = label("Nothing yet. What the macro does shows up here.", "hint", wrap=True)
         self.log_view = QPlainTextEdit()
         self.log_view.setObjectName("logView")
         self.log_view.setReadOnly(True)
@@ -455,7 +499,7 @@ class MainWindow(QMainWindow):
         self.feed_stack.addWidget(self.activity)
         self.feed_stack.addWidget(self.log_view)
         act.body.addWidget(self.feed_stack, 1)
-        row.addWidget(act, 1)
+        row.addWidget(act, 2)
         self._strip = strip
         return strip
 
@@ -665,6 +709,8 @@ class MainWindow(QMainWindow):
         screen = self.screen() or QGuiApplication.primaryScreen()
         g = screen.availableGeometry()
         self.showNormal()
+        self.centralWidget().layout().activate()      # or the hidden game area still counts for the width
+        self.layout().activate()
         self.setGeometry(g.right() - SIDEBAR_WIDTH - 8, g.top() + 8, SIDEBAR_WIDTH, g.height() - 16)
         self.log("This screen is too small to show the game inside the panel, so the panel is a slim "
                  "window on the right and Roblox is its own window. Everything still works.")
@@ -721,7 +767,7 @@ class MainWindow(QMainWindow):
         client = self._dock_now()
         if client:
             self.log(f"Roblox docked at {client[0]}x{client[1]}.")
-            self.toast("Roblox connected", f"Docked at {client[0]} x {client[1]}. Pick what to farm, then press Start.", "success")
+            self.toast("Roblox connected", "Pick what to farm, then press Start.", "success")
 
     def _redock(self):
         if self.dock_state.docked or roblox_is_running():
@@ -731,7 +777,7 @@ class MainWindow(QMainWindow):
     def dock_again(self):
         self.dock_state.released = False
         if not roblox_is_running():
-            self.toast("Roblox isn't open", "Open Roblox and join the game - it docks by itself.", "warning")
+            self.toast("Roblox isn't open", "Open Roblox and join the game. It connects by itself.", "warning")
             return
         client = self._dock_now()
         if client:
@@ -767,11 +813,11 @@ class MainWindow(QMainWindow):
             return
         if state.released:
             self.slot.show_state("Roblox is released", "It's a normal window again, so you can play yourself. "
-                                 "Dock it again whenever you want the bot back - Start does it too.",
-                                 theme.TEXT_DIM, False, "Dock Roblox")
+                                 "Connect it again when you want to farm. Start does it too.",
+                                 theme.TEXT_DIM, False, "Connect Roblox")
         elif roblox_is_running():
-            self.slot.show_state("Docking Roblox…", "Found the game - it will snap into this space.",
-                                 theme.accent(), True, "Dock now")
+            self.slot.show_state("Connecting to Roblox…", "Found the game. It will move into this space.",
+                                 theme.accent(), True, "Connect now")
         else:
             self.slot.show_state("Waiting for Roblox", "Open Roblox and join the game. It snaps into this space "
                                  "by itself - no dragging windows around.", theme.WARNING, True)
@@ -1314,11 +1360,11 @@ class MainWindow(QMainWindow):
         self.log(f"Started: {page.summary()} - {page.runs.describe() if page.runs else 'forever'}.")
         hourly, walk = self.rift_options()
         if hourly and page.key != "rift":
-            self.log(f"The hourly rift is on: at X:59:30 this stops for the rifts (walk '{walk}'), then carries on."
-                     if walk else "The hourly rift is on, but no walk to it is recorded (Rift page) - skipping rifts.")
+            self.log("The hourly rift is on: just before each hour it leaves to play the rift, then comes back."
+                     if walk else "The hourly rift is on, but the walk to it isn't recorded, so rifts are skipped.")
+        self._last_run_page = page
         self._set_running_ui(True)
         self.refresh_stats()
-        self._last_run_page = page
         return True, f"{page.summary()} - {page.runs.describe() if page.runs else 'forever'}."
 
     def stop_bot(self):
@@ -1327,7 +1373,7 @@ class MainWindow(QMainWindow):
         self.engine.stop()
         self.start_btn.setText("Stopping…")
         self.start_btn.setEnabled(False)
-        self._on_phase_display("Stopping", "Finishing the current step safely - buttons and keys are released first.", "wait")
+        self._on_phase_display("Stopping", "Finishing what it was doing first.", "wait")
 
     # ------------------------------------------------------------------ pause
 
@@ -1344,7 +1390,7 @@ class MainWindow(QMainWindow):
                     return
                 self.dock_again()
                 if not self.dock_state.docked:
-                    self.toast("Couldn't dock Roblox", "Dock it with the button in the game area, then press Resume.",
+                    self.toast("Couldn't connect to Roblox", "Press Connect Roblox where the game goes, then press Resume.",
                                "warning")
                     return
             self.engine.resume()
@@ -1354,8 +1400,7 @@ class MainWindow(QMainWindow):
         if self.engine.pause():
             self.pause_btn.setEnabled(False)
             self.pause_btn.setText("Pausing…")
-            self._on_phase_display("Pausing", "Finishing the current step safely - buttons and keys are released "
-                                   "first.", "wait")
+            self._on_phase_display("Pausing", "Finishing what it was doing first.", "wait")
 
     def on_pause_state(self, paused):
         """Engine thread -> UI: the run is now paused (True) or carrying on again (False)."""
@@ -1370,8 +1415,7 @@ class MainWindow(QMainWindow):
         self.pause_btn.icon_name = "play" if paused else "pause"
         self.pause_btn.update()
         if paused:
-            self._on_phase_display("Paused", "The macro isn't touching Roblox. Release it to play or fix something, "
-                                   "dock it again, then press Resume. Stop ends the run.", "idle")
+            self._on_phase_display("Paused", "The game is yours. Press Resume when you want the macro to carry on.", "idle")
         self._update_pill()
 
     def _set_running_ui(self, running):
@@ -1387,10 +1431,13 @@ class MainWindow(QMainWindow):
         self.start_btn.update()
         for key, page in self.pages.items():
             page.set_locked(running)
-        for key, _, _ in NAV:
-            item = self.nav.item(key)
-            if item is not None:
-                item.setEnabled(config.GAMEMODES.get(key, {}).get("enabled", True) and (not running or item.isChecked()))
+        if running:
+            queue = getattr(self, "_queue", None) or {}
+            step = queue.get("page") if queue.get("active") else None
+            self.run_view.set_page(step or getattr(self, "_last_run_page", None) or self.current_page())
+            self.run_view.set_progress(None)
+            self.show_view(self.run_view)
+        self.run_view.back.setVisible(not running)
         self._update_pill()
 
     def _on_run_ended(self):
@@ -1430,7 +1477,7 @@ class MainWindow(QMainWindow):
             self._show_idle()
         elif reason:
             sentence, _, _ = phases.describe(reason)
-            self.toast("The run stopped by itself", f"{sentence}. Activity and the log say what happened.", "error", 12000)
+            self.toast("The run stopped by itself", f"{sentence}. The reason is under What happened.", "error", 12000)
             self._last_run_outcome = "problem"
             self._beep()
         else:
@@ -1495,14 +1542,14 @@ class MainWindow(QMainWindow):
         if page.run_limit() == 0:
             self.toast("Pick a number of runs first",
                       "A queue step can't be set to Forever, or the steps after it would never play. "
-                      "Choose 50, 999 or Custom on this mode's How many runs card, then add it.", "warning")
+                      "Choose 50, 999 or Custom under How many matches, then add it.", "warning")
             return
         item = {"mode": page.key, "state": page.full_state(), "runs": page.run_limit(),
                 "runs_text": page.runs.describe() if page.runs else "forever", "summary": page.summary()}
         self.pages["queue"].add_item(item)
         count = len(self.pages["queue"].items)
         self.toast("Added to the queue", f"Step {count}: {item['summary']} - {item['runs_text']}. "
-                                         f"Open Queue in the sidebar to see or reorder it.", "success")
+                                         f"Open Queue on the first screen to see or reorder it.", "success")
         self.log(f"Queue step {count} added: {item['summary']} - {item['runs_text']}.")
         self._save_timer.start()
 
@@ -1596,7 +1643,7 @@ class MainWindow(QMainWindow):
             rec.stop_recording()
             return
         if self.engine.running:
-            self.toast("The bot is running", "Stop it before recording.", "warning")
+            self.toast("The macro is running", "Stop it before recording.", "warning")
             return
         page = self.current_page()
         picker = picker or page.picker
@@ -1666,16 +1713,17 @@ class MainWindow(QMainWindow):
 
     def open_welcome(self):
         from .welcome import WelcomeDialog
-        dlg = WelcomeDialog(self, self.nav._current or "portals")
-        accepted = dlg.exec()
+        dlg = WelcomeDialog(self)
+        first = not self.user_settings.get("welcome_done")
+        dlg.exec()
         self.user_settings["welcome_done"] = True
         settings.save(self.user_settings)
-        if accepted and not self.engine.running:
-            self.nav.select(dlg.chosen_mode, emit=True)
+        if first and not self.engine.running:
+            self.show_view(self.nav)
 
     def open_editor(self, loc, var, name, picker=None):
         if self.engine.running:
-            self.toast("The bot is running", "Stop it before editing a recording.", "warning")
+            self.toast("The macro is running", "Stop it before editing a recording.", "warning")
             return
         from .editor import UnitPlacementEditor, screenshot_pixmap, RESULT_RECORD, RESULT_TEST
         pix = screenshot_pixmap() if self.dock_state.docked else QPixmap()
@@ -1754,6 +1802,9 @@ class MainWindow(QMainWindow):
             mode = "portals"
         self.nav.select(mode, emit=False, animate=False)
         self._show_page(mode)
+        # Someone new starts by picking; everyone else is back where they left off, one press from Start.
+        new = not self.user_settings.get("welcome_done") and not ui
+        self.show_view(self.nav if new else self.setup_view)
 
     def _save_ui_state(self):
         self.user_settings["ui_state"] = {
@@ -1764,77 +1815,90 @@ class MainWindow(QMainWindow):
 
     def _on_nav(self, key):
         self._show_page(key)
+        if not self.engine.running:
+            self._phase_code = "IDLE"
+            self.show_view(self.setup_view)
         self._save_timer.start()
 
     def _show_page(self, key):
         page = self.pages[key]
         self.page_stack.set_current(page)
         page.on_shown()
-        self.nav.set_trailing(key, "")
+        self._show_header(page)
+        self.setup_scroll.verticalScrollBar().setValue(0)
         self.refresh_ready()
 
     def _on_page_changed(self):
         if self.sender() is self.current_page():
+            self._show_header(self.current_page())
             self.refresh_ready()
         self._save_timer.start()
 
-    def refresh_ready(self, flash=False):
-        rows = []
-        state = self.dock_state
-        if state.docked:
-            w, h = state.game_size
-            rows.append(("Roblox", "ok", f"docked · {w} x {h}" if not self.compact else f"own window · {w} x {h}"))
-        elif roblox_is_running() if not self.preview else False:
-            rows.append(("Roblox", "warn", "open - docks when you press Start"))
-        else:
-            rows.append(("Roblox", "bad", "not open"))
-        confirmed = bool(self.user_settings.get("game_settings_confirmed"))
-        rows.append(("Auto Start & Retry", "ok" if confirmed else "warn",
-                     "on in the game" if confirmed else "turn on in game"))
+    def _blocking(self):
         page = self.current_page()
-        rows.extend(page.checks() if page is not None else [])
+        return [(t, d) for t, s, d in (page.checks() if page else []) if s == "bad"]
+
+    def refresh_ready(self, flash=False):
+        """What still needs doing before Start, each with a button that sorts it when there is one."""
+        rows = []
+        page = self.current_page()
+        if not self.dock_state.docked and not (not self.preview and roblox_is_running()):
+            rows.append(("Roblox", "warn", "Open Roblox and join the game first.", None, None))
+        if page is not None and page.needs_auto_start and not self.user_settings.get("game_settings_confirmed"):
+            rows.append(("Auto Start", "warn", "In the game's settings, turn on Auto Start and Auto Retry.",
+                         "They're on", self._confirm_game_settings))
+        for text, st, detail in (page.checks() if page is not None else []):
+            if st in ("bad", "warn"):
+                rows.append((text, st, f"{text}: {detail}.", None, None))
         hourly, walk = self.rift_options()
-        if hourly and page is not None and page.key != "rift":
-            rows.append(("Hourly rift", "ok" if walk else "warn",
-                         "on - goes at X:59:30" if walk else "no walk recorded - skipped"))
-        rows.append(("Discord alerts", "ok" if notify.is_configured() else "idle",
-                     "connected" if notify.is_configured() else "not set up"))
+        if hourly and not walk and page is not None and page.key != "rift":
+            rows.append(("Hourly rift", "warn", "The hourly rift is on, but the walk to it isn't recorded.",
+                         "Open Rift", lambda: self.nav.select("rift", emit=True)))
 
         seen = set()
-        for text, st, detail in rows:
-            row = self.ready_rows.get(text)
+        for key, st, sentence, button, action in rows:
+            row = self.ready_rows.get(key)
             if row is None:
-                row = CheckRow(text)
-                self.ready_rows[text] = row
+                row = self.ready_rows[key] = FixRow(button, action)
                 self.ready_card.body.addWidget(row)
-            row.set_state(st, detail)
+            row.set_state(st, sentence)
             row.show()
-            seen.add(text)
-        for text, row in self.ready_rows.items():
-            if text not in seen:
+            seen.add(key)
+        for key, row in self.ready_rows.items():
+            if key not in seen:
                 row.hide()
-
-        blocking = [(t, d) for t, s, d in rows if s == "bad" and t != "Roblox"]
-        self.setup_hint.setText("ready" if not blocking else "")
-        self.setup_hint.setStyleSheet(f"color: {theme.SUCCESS_TEXT}; font-size: 11.5px;")
+        self.ready_card.setVisible(bool(rows))
         if flash:
-            self.ready_card.setStyleSheet(f"QFrame#cardSunken {{ border: 1px solid {theme.DANGER}; }}")
+            self.ready_card.setStyleSheet(f"QFrame#cardSunken {{ border: 1.5px solid {theme.DANGER}; }}")
+            self.setup_scroll.verticalScrollBar().setValue(0)
             QTimer.singleShot(1400, lambda: self.ready_card.setStyleSheet(""))
+
+        self._show_start_hint()
         if not self.engine.running and self._phase_code in ("IDLE",):
-            self._show_idle(blocking)
+            self._show_idle()
         self._update_pill()
 
-    def _show_idle(self, blocking=None):
+    def _confirm_game_settings(self):
+        self.user_settings["game_settings_confirmed"] = True
+        settings.save(self.user_settings)
+        self.refresh_ready()
+
+    def _show_start_hint(self):
         page = self.current_page()
-        if blocking is None:
-            blocking = [(t, d) for t, s, d in (page.checks() if page else []) if s == "bad"]
-        if blocking:
-            t, d = blocking[0]
-            self._on_phase_display("Almost ready", f"{t}: {d}.", "idle")
-        else:
-            summary = page.summary() if page else ""
-            self._on_phase_display("Ready when you are",
-                                   f"{summary}. Go to the lobby (or where it left off), then press Start or F7.", "idle")
+        blocked = bool(self._blocking())
+        self.start_hint.setText("Finish the step above first." if blocked else
+                                "Press Start to play the steps in order." if page is not None and page.key == "queue" else
+                                "Go to the game's lobby, then press Start.")
+        if self.views.current() is self.setup_view:
+            self.guide.set_step(1 if blocked else 2)
+
+    def _show_idle(self):
+        """Nothing is going on: off the Running screen, back to the setup."""
+        self.now_bar.set_active(False)
+        self.now_dot.set_state(theme.TEXT_DIM, False)
+        self._show_start_hint()
+        if self.views.current() is self.run_view:
+            self.show_view(self.setup_view)
 
     def _update_pill(self):
         if self.recorder.is_recording:
@@ -1858,18 +1922,16 @@ class MainWindow(QMainWindow):
     def refresh_stats(self):
         s = SESSION
         started = s.started_at is not None
-        never = bool(self.user_settings.get("never_stop"))
+        self.strip_stack.set_current(self._numbers if started else self.guide)
+        self.run_view.set_results(s.victories if started else 0, s.defeats if started else 0)
         if not started:
-            self.stats["time"].set_value("-", "starts with the run")
-            self.stats["matches"].set_value(0, "")
-            self.stats["wl"].set_value("- / -", "")
-            self.stats["rate"].set_value("-", "")
-            self.stats["restarts"].set_value(0, f"Never stop is {'on' if never else 'off'}")
             return
-        since = time.strftime("%H:%M", time.localtime(s.started_at))
-        self.stats["time"].set_value(format_duration(s.elapsed), f"since {since}")
+        since = f"since {time.strftime('%H:%M', time.localtime(s.started_at))}"
+        if s.restarts:
+            since += f", restarted {s.restarts}x"
+        self.stats["time"].set_value(format_duration(s.elapsed), since)
         self.stats["matches"].set_value(s.matches, f"about {format_duration(s.avg_match)} each" if s.avg_match else "")
-        extra = f"{s.disconnects} reconnect{'s' if s.disconnects != 1 else ''}" if s.disconnects else ""
+        extra = f"reconnected {s.disconnects}x" if s.disconnects else ""
         self.stats["wl"].set_value(f"{s.victories} / {s.defeats}", extra)
         total = s.victories + s.defeats
         if total:
@@ -1879,7 +1941,15 @@ class MainWindow(QMainWindow):
             self.stats["rate"].set_value(f"{rate}%", sub, color)
         else:
             self.stats["rate"].set_value("-", "")
-        self.stats["restarts"].set_value(s.restarts, f"Never stop is {'on' if never else 'off'}")
+        self.run_view.set_progress(self._progress() if self.engine.running else None)
+
+    def _progress(self):
+        """How far the run is: the mode's own count (waves), or matches out of the number picked."""
+        found = progress.get()
+        if found:
+            return found
+        limit = int(self.engine.match_limit or 0)
+        return ("Match", min(SESSION.victories + SESSION.defeats, limit), limit) if limit else None
 
     def _every_second(self):
         if self.engine.running:
@@ -1913,9 +1983,7 @@ class MainWindow(QMainWindow):
             self._show_idle()
             return
         if not detail and self.engine.running:
-            detail = self.current_page().summary()
-            if SESSION.matches:
-                detail = f"Match {SESSION.matches} · {detail}"
+            detail = (getattr(self, "_last_run_page", None) or self.current_page()).summary()
         self._on_phase_display(sentence, detail, tone)
 
     def _on_phase_display(self, sentence, detail, tone):
@@ -1926,6 +1994,11 @@ class MainWindow(QMainWindow):
         moving = tone in ("work", "play", "wait")
         self.now_dot.set_state(color, moving)
         self.now_bar.set_active(moving)
+        # Something is happening (a run, a test, a Discord command) or just ended: that's the screen to be on.
+        if tone != "idle" and self.views.current() is not self.run_view:
+            self.run_view.set_page(self.current_page())
+            self.run_view.back.setVisible(not self.engine.running)
+            self.show_view(self.run_view)
 
     def _on_log(self, message, from_engine):
         stamp = time.strftime("%H:%M:%S")
@@ -1968,11 +2041,11 @@ class MainWindow(QMainWindow):
         showing_log = self.feed_stack.currentWidget() is self.log_view
         if showing_log:
             self.feed_stack.setCurrentWidget(self.activity if self.activity.count() else self.activity_empty)
-            self.log_toggle.setText("Full log")
+            self.log_toggle.setText("Details")
         else:
             self.feed_stack.setCurrentWidget(self.log_view)
             self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
-            self.log_toggle.setText("Activity")
+            self.log_toggle.setText("Simple view")
         self.log_toggle.update()
 
     # ------------------------------------------------------------------ troubleshooting
@@ -1988,7 +2061,7 @@ class MainWindow(QMainWindow):
             from input_controller import anchor_camera
             try:
                 if not self.focus_and_pin():
-                    self.bridge.call.emit(lambda: self.toast("Couldn't find Roblox", "Dock it first.", "warning"))
+                    self.bridge.call.emit(lambda: self.toast("Couldn't find Roblox", "Connect Roblox first.", "warning"))
                     return
                 anchor_camera()
                 self.bridge.call.emit(lambda: self.toast(
@@ -2017,7 +2090,7 @@ class MainWindow(QMainWindow):
             on_picked(None)
             return
         if not self.dock_state.docked:
-            self.toast("Dock Roblox first", "A coordinate only means something once the game is actually docked.",
+            self.toast("Connect Roblox first", "A coordinate only works once the game is connected.",
                       "warning")
             on_picked(None)
             return
@@ -2068,7 +2141,7 @@ class MainWindow(QMainWindow):
             on_picked(None)
             return
         if not self.dock_state.docked:
-            self.toast("Dock Roblox first", "A position only means something once the game is actually docked.",
+            self.toast("Connect Roblox first", "A position only works once the game is connected.",
                       "warning")
             on_picked(None)
             return
@@ -2191,7 +2264,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QFileDialog
         from modules import migrate
         if self.engine.running:
-            self.toast("The bot is running", "Stop it before bringing data over.", "warning")
+            self.toast("The macro is running", "Stop it before bringing data over.", "warning")
             return False
         start = (migrate.find_previous_installs() or [{"path": os.path.dirname(settings.base_dir())}])[0]["path"]
         folder = QFileDialog.getExistingDirectory(self, "Pick your old Lucki's Macro folder", start)

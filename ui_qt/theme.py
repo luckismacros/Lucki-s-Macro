@@ -10,6 +10,7 @@ CustomTkinter version could not draw.
 Unlike the old theme, the accent is applied live: changing it in Settings rebuilds
 the stylesheet and repaints, no restart.
 """
+import config
 import settings
 
 FONT_FAMILY = "Segoe UI"
@@ -27,6 +28,7 @@ TEXT = "#f2f2f6"
 TEXT_SOFT = "#d4d4de"
 TEXT_MUTED = "#9d9db3"
 TEXT_DIM = "#68687d"
+TEXT_HINT = "#8a8aa0"
 
 SUCCESS = "#22c55e"
 SUCCESS_TEXT = "#4ade80"
@@ -63,12 +65,13 @@ def on_accent():
 
 
 def reduce_motion():
-    return _state["reduce_motion"]
+    """The setting, or a PC measured as slow: Roblox needs the power more than the animations do."""
+    return _state["reduce_motion"] or config.low_power()
 
 
 def dur(ms):
     """Animation duration, or 0 when Reduce motion is on."""
-    return 0 if _state["reduce_motion"] else ms
+    return 0 if reduce_motion() else ms
 
 
 def rgba(hex_color, alpha):
@@ -91,16 +94,18 @@ def stylesheet():
     #filler {{ background: {BG_APP}; }}
 
     QLabel {{ background: transparent; }}
-    QLabel[role="section"] {{ color: {TEXT_DIM}; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; }}
-    QLabel[role="title"] {{ font-size: 13px; font-weight: 600; }}
-    QLabel[role="hint"] {{ color: {TEXT_DIM}; font-size: 11.5px; }}
-    QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: 12.5px; }}
+    QLabel[role="section"] {{ color: {TEXT_MUTED}; font-size: 12.5px; font-weight: 600; }}
+    QLabel[role="title"] {{ font-size: 14px; font-weight: 600; }}
+    QLabel[role="hint"] {{ color: {TEXT_HINT}; font-size: 12px; }}
+    QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: 13px; }}
     QLabel[role="big"] {{ font-size: 19px; font-weight: 600; }}
     QLabel[role="stat"] {{ font-size: 27px; font-weight: 700; }}
     QLabel[role="h1"] {{ font-size: 22px; font-weight: 700; }}
+    QLabel[role="h2"] {{ font-size: 17px; font-weight: 700; }}
     QLabel[role="brand"] {{ font-size: 15px; font-weight: 700; }}
 
     QFrame#card {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD - 2}px; }}
+    #sidebar QFrame#card, #strip QFrame#card {{ border-color: transparent; }}
     QFrame#cardSunken {{ background: {BG_SUNKEN}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD - 2}px; }}
     QFrame#panel {{ background: {BG_CARD}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
     QFrame#dashed {{ background: transparent; border: 1.5px dashed {BORDER}; border-radius: {RADIUS_CARD}px; }}

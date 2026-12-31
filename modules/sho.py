@@ -54,7 +54,7 @@ from modules.stage_player import play_preset, wait_for_start_game, click_start_g
 from modules.autoplay import ensure_autoplay_enabled
 from modules.bossrush import BossRushRunner
 from modules.stats import SESSION
-from modules import health
+from modules import health, progress
 
 TAG = "Sho"
 # A match shorter than this can't have ended - end screens left over from the previous
@@ -181,6 +181,7 @@ def _load_state():
 
 
 def _save_state():
+    progress.show("Torn Photo", min(_STATE["photos"], config.SHO_PHOTOS_NEEDED), config.SHO_PHOTOS_NEEDED)
     try:
         with open(_state_file(), "w", encoding="utf-8") as f:
             json.dump({"photos": _STATE["photos"], "turn_in_due": _STATE["turn_in_due"],
