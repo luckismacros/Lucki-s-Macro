@@ -246,7 +246,13 @@ class WinterRunner:
         time.sleep(0.4)
         if result == "ALREADY_STARTED" and self._fresh and not _find(config.START_GAME_BTN):
             self._fresh = False         # with Auto Start on it runs again right after: only once
-            print(f"[{TAG}] The match is already running - restarting it.")
+            # Auto Play first, so it's already on when the match starts over.
+            print(f"[{TAG}] The match is already running - Auto Play on, then restarting it.")
+            self._phase("CHECKING AUTO PLAY", "#2e7d32")
+            if not ensure_autoplay_enabled():
+                print(f"[{TAG}] WARNING: couldn't find the Auto Play button - restarting anyway.")
+            if config.STOP_REQUESTED:
+                return False
             self._phase("RESTARTING THE MATCH")
             if restart_match(TAG) == "RECONNECTED":
                 return "RECONNECTED"
