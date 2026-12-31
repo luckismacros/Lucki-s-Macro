@@ -1569,15 +1569,20 @@ class OthersPage(ModePage):
 class EventsPage(ModePage):
     """
     Events - the limited-time events, each removed when its event ends:
-      Halloween - the Halloween Event: the Final Boss bought by the Forge's auto-buy, or by the
+      Winter    - the Winter Event: Auto Play, restarted just after the wave picked here -
+                  modules/winter.py.
+      Halloween - over, hidden by config.HIDDEN_FARMS. The Halloween Event: the Final Boss bought by the Forge's auto-buy, or by the
                   macro at the Heat picked here, Repeat Stage - modules/halloween.py.
     Sharkfang sat here in 3.7 only and is back on the Others page; settings saved here move
     back (see MainWindow._restore_ui_state and QueuePage.restore).
     """
     key = "events"
-    runs_unit_hint = "Halloween: each match."
+    runs_unit_hint = "Winter: each restart at the wave you picked, and each match that ended before it."
 
-    _MODES = [("halloween", "Halloween")]
+    _MODES = [(key, text) for key, text in (("winter", "Winter Event"), ("halloween", "Halloween"))
+              if key not in config.HIDDEN_FARMS]
+    _WAVES = [("25", "Wave 25"), ("50", "Wave 50"), ("75", "Wave 75"), ("100", "Wave 100")]     # winter.WAVES
+    _DEFAULT_WAVE = "25"
     MOVED_FROM_OTHERS = ("halloween",)
     _BOSS_HEATS = [("5", "Heat 5"), ("6", "Heat 6"), ("7", "Heat 7")]     # halloween.BOSS_HEATS
     _DEFAULT_BOSS_HEAT = "5"
@@ -1585,10 +1590,24 @@ class EventsPage(ModePage):
     def __init__(self, host):
         super().__init__(host)
         c1 = self.add_card(StepCard(1, "Which event"))
-        self.mode = Segmented(self._MODES, "halloween")
+        self.mode = Segmented(self._MODES, self._MODES[0][0])
         self.mode.changed.connect(self._on_mode)
         c1.body.addWidget(self.mode)
         c1.set_done(True)
+
+        self.winter_card = self.add_card(StepCard(2, "Winter Event", label("limited event", "hint")))
+        self.winter_card.body.addWidget(label("The Winter Event stage on the game's Auto Play, restarted as soon as "
+                                              "the wave you want is done.", "muted", wrap=True))
+        self.winter_card.body.addWidget(field("Reset at"))
+        self.wave = Segmented(self._WAVES, self._DEFAULT_WAVE)
+        self.wave.changed.connect(self.emit_changed)
+        self.winter_card.body.addWidget(self.wave)
+        self.winter_card.body.addWidget(label(
+            "It restarts 3 waves later (wave 28 for 25), so the rewards are in. The macro joins (Events › Winter Event "
+            "› Event Gamemode › Select Stage › Start), turns Auto Play on and presses Start Game. A match that's "
+            "already running when it gets there is restarted first. If your team loses before the wave, it clicks "
+            "Repeat Stage.", "hint", wrap=True))
+        self.winter_card.set_done(True)
 
         self.halloween_card = self.add_card(StepCard(2, "Halloween Event", label("limited event", "hint")))
         self.halloween_card.body.addWidget(label("The Halloween Event stage on the game's Auto Play, ended early "
@@ -1616,6 +1635,7 @@ class EventsPage(ModePage):
 
     def _on_mode(self, *_):
         mode = self.mode.value()
+        self.winter_card.setVisible(mode == "winter")
         self.halloween_card.setVisible(mode == "halloween")
         self._on_auto_buy()
 
@@ -1633,21 +1653,28 @@ class EventsPage(ModePage):
         return [("Units", "ok", "the game's Auto Play")]
 
     def run_spec(self):
+        if self.mode.value() == "winter":
+            wave = int(self.wave.value())
+            return "run_winter", (wave,), [("Gamemode", "Winter Event"), ("Reset", f"after wave {wave}")]
         heat, auto = self._boss_heat(), self.auto_buy.isChecked()
         boss = "Forge auto-buy at Heat 5" if auto else f"macro buys at Heat {heat}"
         return "run_halloween", (heat, auto), [("Gamemode", "Halloween Event"), ("Boss", f"Final Boss - {boss}")]
 
     def summary(self):
+        if self.mode.value() == "winter":
+            return f"Winter Event - reset after wave {self.wave.value()}"
         if self.auto_buy.isChecked():
             return "Halloween Event - Final Boss by the Forge's auto-buy, Repeat Stage"
         return f"Halloween Event - Final Boss at Heat {self.boss_heat.value()}, Repeat Stage"
 
     def state(self):
-        return {"mode": self.mode.value(), "boss_heat": self.boss_heat.value(), "auto_buy": self.auto_buy.isChecked()}
+        return {"mode": self.mode.value(), "wave": self.wave.value(), "boss_heat": self.boss_heat.value(), "auto_buy": self.auto_buy.isChecked()}
 
     def restore(self, data):
         if data.get("mode") in dict(self._MODES):
             self.mode.set_value(data["mode"], animate=False)
+        wave = str(data.get("wave", self._DEFAULT_WAVE))
+        self.wave.set_value(wave if wave in dict(self._WAVES) else self._DEFAULT_WAVE, animate=False)
         # Settings and queue steps saved before this choice existed have no Heat: the default.
         heat = str(data.get("boss_heat", self._DEFAULT_BOSS_HEAT))
         heat = heat if heat in dict(self._BOSS_HEATS) else self._DEFAULT_BOSS_HEAT
@@ -1878,7 +1905,7 @@ class QueuePage(ModePage):
                 i["mode"] = "others"
         self.items = []
         for i in items:
-            farm = (i.get("state") or {}).get("mode") if i.get("mode") == "others" else None
+            farm = (i.get("state") or {}).get("mode") if i.get("mode") in ("others", "events") else None
             if config.mode_hidden(i.get("mode")) or farm in config.HIDDEN_FARMS:
                 # Its page would fall back to another farm and play that instead.
                 print(f"[queue] Left out a saved step of a past event: {i.get('summary', i.get('mode'))}.")

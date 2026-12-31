@@ -843,14 +843,14 @@ GAMEMODES = {
     "portals":     {"label": "Portals",     "enabled": True},
     "bossrush":    {"label": "Boss Rush",   "enabled": True},
     "monsterclash": {"label": "Monster Clash", "enabled": True, "hidden": True},   # past event
-    "events":      {"label": "Events",      "enabled": True},     # Halloween (modules/halloween.py)
+    "events":      {"label": "Events",      "enabled": True},     # Winter (modules/winter.py); Halloween is hidden
     "rift":        {"label": "Rift",        "enabled": True},     # hourly, alone or between farming (modules/rift.py)
     "others":      {"label": "Others",      "enabled": True},     # Gem Farm / Sharkfang / Sho / Falcon (gem_farm.py, sharkfang.py, sho.py, falcon.py)
 }
 
 # Past events: everything about them stays in place, they just aren't offered in the app or on
 # Discord. To bring one back, take "hidden" off its line above, or its name out of this list.
-HIDDEN_FARMS = ("sharkfang",)      # farms inside the Others page
+HIDDEN_FARMS = ("sharkfang", "halloween")      # inside the Others and Events pages
 
 
 def mode_hidden(key):
@@ -1780,6 +1780,20 @@ FALCON_WALK_VARIANT = "npc_walk"
 # --- Rift (its own page) --------------------------------------------------------------------
 # Opens in the lobby every hour - modules/rift.py. Start, Repeat Stage, the gear and Restart are
 # buttons the macro already knows (scores on the player's crops: 0.94, 0.92, 0.94, 0.83 / 0.93).
+# --- Winter Event (modules/winter.py) - limited event. The lobby's Events button is Halloween's crop.
+WINTER_DIR = "assets/templates/Winter"
+WINTER_EVENT_CARD = f"{WINTER_DIR}/Winter_Event.png"             # "Major Event / Winter Event", the text only
+WINTER_EVENT_GAMEMODE_BTN = f"{WINTER_DIR}/Event_Gamemode.png"
+WINTER_SELECT_STAGE_BTN = f"{WINTER_DIR}/Select_Stage.png"
+WINTER_START_BTN = f"{WINTER_DIR}/Start_Stage.png"
+WINTER_COMPASS = f"{WINTER_DIR}/Compass.png"                     # the blue icon left of the wave number
+WINTER_SETTINGS_BTN = f"{WINTER_DIR}/Settings.png"
+WINTER_RESTART_BTN = f"{WINTER_DIR}/Restart.png"                 # the yellow icon in the settings
+WINTER_RESTART_CONFIRM_BTN = f"{WINTER_DIR}/Restart_Confirm.png"
+TEMPLATE_THRESHOLDS.update({WINTER_EVENT_CARD: 0.72, WINTER_EVENT_GAMEMODE_BTN: 0.75, WINTER_SELECT_STAGE_BTN: 0.75,
+                            WINTER_START_BTN: 0.85, WINTER_SETTINGS_BTN: 0.80, WINTER_RESTART_BTN: 0.80,
+                            WINTER_RESTART_CONFIRM_BTN: 0.80})
+
 RIFT_DIR = "assets/templates/Others/Rift"
 RIFT_JOIN_PROMPT = f"{RIFT_DIR}/Join_Rift.png"            # the prompt's "Join Rift" line: the map above it changes
 RIFT_STAGE_TAG = f"{RIFT_DIR}/Stage_Tag.png"              # the blue "Rift" before the stage's name

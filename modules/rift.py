@@ -65,6 +65,41 @@ def _ended(shot):
     return bool(_find(config.VICTORY_TEXT, shot) or _find(config.DEFEAT_TEXT, shot) or _any_up(_REPEATS, shot))
 
 
+def restart_match(tag):
+    """Top bar's gear -> the restart icon -> Restart. True / None (couldn't) / "RECONNECTED"."""
+    for _ in range(8):
+        if config.STOP_REQUESTED:
+            return None
+        shot = capture_screen()
+        if handle_disconnect_if_present(shot):
+            return "RECONNECTED"
+        template, confirm = _first((config.SHARKFANG_RESTART_CONFIRM_BTN, config.WINTER_RESTART_CONFIRM_BTN), shot)
+        if confirm:
+            if click_until_gone(template, confirm, "restart_confirm"):
+                print(f"[{tag}] Match restarted.")
+                time.sleep(2.0)
+                return True
+            continue
+        _, icon = _first((config.SHARKFANG_RESTART_BTN, config.WINTER_RESTART_BTN), shot)
+        gear = None if icon else _first((config.SETTINGS_BTN, config.SHARKFANG_SETTINGS_BTN,
+                                         config.WINTER_SETTINGS_BTN), shot)[1]
+        if icon or gear:
+            click_at(*(icon or gear)[:2])
+        time.sleep(1.2)
+    path = health.save_debug_screenshot(f"{tag.lower()}_restart_failed")
+    print(f"[{tag}] Couldn't restart the match (screen saved: {path}) - playing it as it is.")
+    BossRushRunner(None, None, {})._close_settings()
+    return None
+
+
+def _first(templates, shot):
+    for t in templates:
+        m = _find(t, shot)
+        if m:
+            return t, m
+    return None, None
+
+
 class RiftRunner:
     def __init__(self, walk_preset_name, set_phase=None, count_matches=False):
         self.walk_preset_name = walk_preset_name
@@ -404,27 +439,5 @@ class RiftRunner:
         return "DONE"
 
     def _restart(self):
-        """Top bar's gear -> the restart icon -> Restart. True / None (carry on as it is) / "RECONNECTED"."""
         self._phase("RESTARTING THE RIFT")
-        for _ in range(8):
-            if config.STOP_REQUESTED:
-                return None
-            shot = capture_screen()
-            if handle_disconnect_if_present(shot):
-                return "RECONNECTED"
-            confirm = _find(config.SHARKFANG_RESTART_CONFIRM_BTN, shot)
-            if confirm:
-                if click_until_gone(config.SHARKFANG_RESTART_CONFIRM_BTN, confirm, "rift_restart_confirm"):
-                    print(f"[{TAG}] Match restarted.")
-                    time.sleep(2.0)
-                    return True
-                continue
-            icon = _find(config.SHARKFANG_RESTART_BTN, shot)
-            gear = None if icon else _find(config.SETTINGS_BTN, shot) or _find(config.SHARKFANG_SETTINGS_BTN, shot)
-            if icon or gear:
-                click_at(*(icon or gear)[:2])
-            time.sleep(1.2)
-        path = health.save_debug_screenshot("rift_restart_failed")
-        print(f"[{TAG}] Couldn't restart the match (screen saved: {path}) - playing it as it is.")
-        self._spawn._close_settings()
-        return None
+        return restart_match(TAG)

@@ -1195,7 +1195,7 @@ class MainWindow(QMainWindow):
 
     # Modes /mode can start: every page with a run of its own.
     BOT_MODES = [(key, {"others": "Others (" + " / ".join(text for _, text in OthersPage.shown_modes()) + ")",
-                        "events": "Events (Halloween)"}.get(key, label))
+                        "events": "Events (Winter)"}.get(key, label))
                  for key, label, _ in NAV if not config.mode_hidden(key)]
 
     def bot_mode(self, key, monster_clash_mode=None):
