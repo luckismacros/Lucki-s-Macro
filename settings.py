@@ -38,11 +38,11 @@ def base_dir():
 # (indigo), others are bright enough that white text would wash out (cyan, amber,
 # violet, the near-white mono option), so contrast is chosen per-swatch.
 ACCENT_PALETTES = {
-    "orange": {"label": "Orange", "accent": "#f97316", "accent_hover": "#ea580c", "on_accent": "#ffffff"},
-    "indigo": {"label": "Indigo", "accent": "#6366f1", "accent_hover": "#4f46e5", "on_accent": "#ffffff"},
-    "cyan": {"label": "Cyan", "accent": "#22d3ee", "accent_hover": "#06b6d4", "on_accent": "#062227"},
-    "violet": {"label": "Violet", "accent": "#a78bfa", "accent_hover": "#8b5cf6", "on_accent": "#1b1033"},
-    "amber": {"label": "Amber", "accent": "#f59e0b", "accent_hover": "#d97706", "on_accent": "#1f1400"},
+    "orange": {"label": "Orange", "accent": "#d9743a", "accent_hover": "#c4642d", "on_accent": "#ffffff"},
+    "indigo": {"label": "Indigo", "accent": "#6674c9", "accent_hover": "#5663b6", "on_accent": "#ffffff"},
+    "cyan": {"label": "Cyan", "accent": "#4fa9bd", "accent_hover": "#4296a9", "on_accent": "#062227"},
+    "violet": {"label": "Violet", "accent": "#9a87cc", "accent_hover": "#8875ba", "on_accent": "#1b1033"},
+    "amber": {"label": "Amber", "accent": "#cf9a3c", "accent_hover": "#b9882f", "on_accent": "#1f1400"},
     "mono": {"label": "Monochrome", "accent": "#e8e8e8", "accent_hover": "#c9c9c9", "on_accent": "#0a0a0a"},
 }
 

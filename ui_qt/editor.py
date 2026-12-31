@@ -219,7 +219,7 @@ class MapCanvas(QWidget):
             f = QFont(theme.FONT_FAMILY)
             f.setPixelSize(13)
             p.setFont(f)
-            p.drawText(r, Qt.AlignCenter, "No picture of the game yet - dock Roblox and open this again\n"
+            p.drawText(r, Qt.AlignCenter, "No picture of the game yet. Connect Roblox and open this again\n"
                                           "inside a match to see the map behind your spots.")
         p.setClipping(False)
         p.setPen(QPen(QColor(theme.BORDER), 1))

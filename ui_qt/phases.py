@@ -46,12 +46,12 @@ _EXACT = {
 }
 
 TONE_COLORS = {
-    "work": "#fb923c",
-    "play": "#4ade80",
-    "idle": "#9d9db3",
-    "done": "#4ade80",
-    "wait": "#fbbf24",
-    "bad": "#f87171",
+    "work": "#e0935f",
+    "play": "#6cc48c",
+    "idle": "#a6a6ac",
+    "done": "#6cc48c",
+    "wait": "#dcae4a",
+    "bad": "#e58080",
 }
 
 

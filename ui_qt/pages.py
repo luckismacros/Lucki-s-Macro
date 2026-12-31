@@ -1814,7 +1814,7 @@ class QueuePage(ModePage):
         self.list_col.setContentsMargins(0, 0, 0, 0)
         self.list_col.setSpacing(10)
         c1.body.addWidget(self.list_host)
-        self.empty = label("Empty. Press “Add to queue” on any farm's screen to add it.", "hint", wrap=True)
+        self.empty = label("Empty. Press “Add to queue” on any farm to add it.", "hint", wrap=True)
         c1.body.addWidget(self.empty)
         self.clear_btn = Button("Clear queue", "ghost", icon="trash", height=30, font_px=12)
         self.clear_btn.clicked.connect(self.clear)

@@ -401,7 +401,7 @@ class ToggleSwitch(QAbstractButton):
         p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 11, 11)
         knob_x = 3 + t * (self.width() - 22)
         p.setPen(Qt.NoPen)
-        p.setBrush(mix("#7a7a90", "#ffffff", t))
+        p.setBrush(mix("#85858c", "#ffffff", t))
         p.drawEllipse(QRectF(knob_x, 3, 16, 16))
         p.end()
 
@@ -541,7 +541,7 @@ class Button(QAbstractButton):
     """
 
     def __init__(self, text="", kind="accent", icon=None, key_hint=None, parent=None, height=36,
-                 font_px=13, bold=True, glow=True):
+                 font_px=13, bold=True, glow=False):
         super().__init__(parent)
         self.setText(text)
         self.kind = kind
@@ -577,7 +577,7 @@ class Button(QAbstractButton):
 
     def _hover_color(self):
         return {
-            "accent": theme.accent_hover(), "success": "#16a34a", "danger": "#dc2626",
+            "accent": theme.accent_hover(), "success": "#277545", "danger": "#ad3c3c",
             "ghost": theme.BG_ELEVATED, "subtle": theme.BG_ELEVATED, "link": "#00000000",
         }.get(self.kind, theme.accent_hover())
 
@@ -742,18 +742,37 @@ class IconButton(QAbstractButton):
 # ----------------------------------------------------------------------------- navigation
 
 class NavItem(QAbstractButton):
-    def __init__(self, key, text, icon, parent=None):
+    def __init__(self, key, text, icon, picture=None, parent=None):
         super().__init__(parent)
         self.key = key
         self.icon_name = icon
+        self.picture = self._rounded(picture) if picture is not None and not picture.isNull() else None
         self.setText(text)
         self.trailing = ""
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(36)
+        self.setFixedHeight(31)
         self._hover = 0.0
         self._anim = QVariantAnimation(self)
         self._anim.valueChanged.connect(lambda v: (setattr(self, "_hover", float(v)), self.update()))
+
+    @staticmethod
+    def _rounded(pix, w=36, h=23):
+        """The farm's island, drawn once at twice the size so it stays sharp."""
+        from .art import draw_cover
+        out = QPixmap(w * 2, h * 2)
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(0, 0, w * 2, h * 2), 9, 9)
+        p.setClipPath(path)
+        small = pix.scaledToWidth(w * 3, Qt.SmoothTransformation) if pix.width() > w * 4 else pix
+        draw_cover(p, QRectF(0, 0, w * 2, h * 2), small)
+        p.end()
+        out.setDevicePixelRatio(2.0)
+        return out
 
     def enterEvent(self, e):
         self._anim.stop(); self._anim.setDuration(theme.dur(120)); self._anim.setStartValue(self._hover); self._anim.setEndValue(1.0); self._anim.start()
@@ -774,16 +793,22 @@ class NavItem(QAbstractButton):
         if not self.isEnabled():
             color = QColor(theme.TEXT_DIM)
         elif active:
-            color = QColor(theme.on_accent())
+            color = QColor(theme.TEXT)
         else:
-            color = mix(theme.TEXT_MUTED, theme.TEXT, self._hover)
-        p.drawPixmap(10, 9, icon_pixmap(self.icon_name, color, 18, 1.9 if active else 1.75))
+            color = mix(theme.TEXT_SOFT, theme.TEXT, self._hover)
+        if self.picture is not None:
+            p.setOpacity(1.0 if self.isEnabled() else 0.4)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(10, 4, self.picture)
+            p.setOpacity(1.0)
+        else:
+            p.drawPixmap(19, 6, icon_pixmap(self.icon_name, color, 18, 1.75))
         f = QFont(theme.FONT_FAMILY)
         f.setPixelSize(13)
         f.setWeight(QFont.DemiBold if active else QFont.Normal)
         p.setFont(f)
         p.setPen(color)
-        p.drawText(QRectF(39, 0, self.width() - 45, self.height()), Qt.AlignVCenter, self.text())
+        p.drawText(QRectF(56, 0, self.width() - 62, self.height()), Qt.AlignVCenter, self.text())
         if self.trailing:
             f2 = QFont(f)
             f2.setPixelSize(11)
@@ -797,7 +822,7 @@ class NavItem(QAbstractButton):
 
 
 class NavList(QWidget):
-    """The mode list. The accent pill behind the active item glides to the one you pick."""
+    """The farm list. The mark behind the active item glides to the one you pick."""
     changed = Signal(str)
 
     def __init__(self, items, parent=None):
@@ -809,16 +834,19 @@ class NavList(QWidget):
         self._anim.valueChanged.connect(lambda r: (setattr(self, "_pill", QRectF(r)), self.update()))
         col = QVBoxLayout(self)
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(3)
-        for key, text, icon, enabled in items:
-            item = NavItem(key, text, icon)
+        col.setSpacing(1)
+        for key, text, icon, picture, enabled in items:
+            item = NavItem(key, text, icon, picture)
             item.setEnabled(enabled)
             if not enabled:
                 item.trailing = "soon"
-            item.clicked.connect(lambda _=False, k=key: self.select(k, emit=True))
+            item.clicked.connect(lambda _=False, k=key: self._clicked(k))
             col.addWidget(item)
             self._items[key] = item
         self._current = None
+
+    def _clicked(self, key):
+        self.select(key, emit=True)
 
     def item(self, key):
         return self._items.get(key)
@@ -867,13 +895,11 @@ class NavList(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        glow = QRectF(self._pill).adjusted(-2, 2, 2, 6)
-        for i, a in enumerate((0.07, 0.05, 0.03)):
-            p.setPen(Qt.NoPen)
-            p.setBrush(with_alpha(theme.accent(), a))
-            p.drawRoundedRect(glow.adjusted(-i * 2, -i, i * 2, i * 2), 10 + i, 10 + i)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.BG_ELEVATED))
+        p.drawRoundedRect(self._pill, 7, 7)
         p.setBrush(QColor(theme.accent()))
-        p.drawRoundedRect(self._pill, 8, 8)
+        p.drawRoundedRect(QRectF(self._pill.left(), self._pill.top() + 6, 3, self._pill.height() - 12), 1.5, 1.5)
         p.end()
 
 

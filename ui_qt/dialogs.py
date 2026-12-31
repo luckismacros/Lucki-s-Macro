@@ -552,7 +552,7 @@ class SettingsSheet(FloatingDialog):
         timed.toggled.connect(on_time)
         hspin.valueChanged.connect(on_time)
         hspin.setEnabled(timed.isChecked())
-        sec2.col.addWidget(label("How many matches to play is chosen on each farm's own screen.", "hint", wrap=True))
+        sec2.col.addWidget(label("How many matches to play is chosen in each farm's own setup.", "hint", wrap=True))
         sound = ToggleRow("Play a sound when a run stops by itself", None, bool(self.s.get("sound_on_stop", True)))
         sound.toggled.connect(lambda v: self.s.__setitem__("sound_on_stop", bool(v)))
         sec2.col.addWidget(sound)
@@ -902,7 +902,7 @@ class SettingsSheet(FloatingDialog):
                 self.host.toast("Bot is running", "Stop the run before test-clicking.", "warning")
                 return
             if not self.host.dock_state.docked:
-                self.host.toast("Dock Roblox first", "A click only means something once the game is docked.",
+                self.host.toast("Connect Roblox first", "A click only works once the game is connected.",
                                "warning")
                 return
 

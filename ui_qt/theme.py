@@ -2,10 +2,8 @@
 """
 Design tokens and the application stylesheet for the Qt interface.
 
-The palette continues the existing app (theme.py): near-black with a blue tint,
-1px card borders, a user-selectable accent, Segoe UI. What the Qt version adds is
-depth and motion - shadows, glows and animated state changes - which the
-CustomTkinter version could not draw.
+The palette is plain dark greys with no tint, 1px card borders and one muted accent the
+user picks. No glows: colour is only for what is selected, going well or wrong.
 
 Unlike the old theme, the accent is applied live: changing it in Settings rebuilds
 the stylesheet and repaints, no restart.
@@ -15,33 +13,32 @@ import settings
 
 FONT_FAMILY = "Segoe UI"
 
-BG_APP = "#0a0a0f"
-BG_CARD = "#15151f"
-BG_RAISED = "#1a1a26"
-BG_SUNKEN = "#0e0e16"
-BG_ELEVATED = "#212130"
-BORDER = "#26263a"
-BORDER_STRONG = "#3f3f55"
-SEGMENT = "#3a3a52"
+BG_APP = "#141415"
+BG_CARD = "#1b1b1d"
+BG_RAISED = "#232326"
+BG_SUNKEN = "#161618"
+BG_ELEVATED = "#2e2e32"
+BORDER = "#313135"
+BORDER_STRONG = "#4a4a50"
+SEGMENT = "#3e3e44"
 
-TEXT = "#f2f2f6"
-TEXT_SOFT = "#d4d4de"
-TEXT_MUTED = "#9d9db3"
-TEXT_DIM = "#68687d"
-TEXT_HINT = "#8a8aa0"
+TEXT = "#ececee"
+TEXT_SOFT = "#d0d0d4"
+TEXT_MUTED = "#a6a6ac"
+TEXT_DIM = "#84848b"
 
-SUCCESS = "#22c55e"
-SUCCESS_TEXT = "#4ade80"
-SUCCESS_INK = "#052e16"
-DANGER = "#ef4444"
-DANGER_TEXT = "#f87171"
-WARNING = "#fbbf24"
-INFO = "#4fc3f7"
+SUCCESS = "#2e8550"
+SUCCESS_TEXT = "#6cc48c"
+SUCCESS_INK = "#ffffff"
+DANGER = "#c44747"
+DANGER_TEXT = "#e58080"
+WARNING = "#dcae4a"
+INFO = "#7fb2d4"
 
 RADIUS_CARD = 14
 RADIUS_CONTROL = 8
 
-_state = {"accent": "#f97316", "accent_hover": "#ea580c", "on_accent": "#ffffff", "reduce_motion": False}
+_state = {"accent": "#d9743a", "accent_hover": "#c4642d", "on_accent": "#ffffff", "reduce_motion": False}
 
 
 def load_from_settings(user_settings):
@@ -65,8 +62,7 @@ def on_accent():
 
 
 def reduce_motion():
-    """The setting, or a PC measured as slow: Roblox needs the power more than the animations do."""
-    return _state["reduce_motion"] or config.low_power()
+    return _state["reduce_motion"] or config.low_power()       # a slow PC keeps its power for Roblox
 
 
 def dur(ms):
@@ -94,18 +90,16 @@ def stylesheet():
     #filler {{ background: {BG_APP}; }}
 
     QLabel {{ background: transparent; }}
-    QLabel[role="section"] {{ color: {TEXT_MUTED}; font-size: 12.5px; font-weight: 600; }}
-    QLabel[role="title"] {{ font-size: 14px; font-weight: 600; }}
-    QLabel[role="hint"] {{ color: {TEXT_HINT}; font-size: 12px; }}
-    QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: 13px; }}
+    QLabel[role="section"] {{ color: {TEXT_MUTED}; font-size: 12px; font-weight: 600; }}
+    QLabel[role="title"] {{ font-size: 13px; font-weight: 600; }}
+    QLabel[role="hint"] {{ color: {TEXT_DIM}; font-size: 11.5px; }}
+    QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: 12.5px; }}
     QLabel[role="big"] {{ font-size: 19px; font-weight: 600; }}
     QLabel[role="stat"] {{ font-size: 27px; font-weight: 700; }}
     QLabel[role="h1"] {{ font-size: 22px; font-weight: 700; }}
-    QLabel[role="h2"] {{ font-size: 17px; font-weight: 700; }}
     QLabel[role="brand"] {{ font-size: 15px; font-weight: 700; }}
 
     QFrame#card {{ background: {BG_RAISED}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD - 2}px; }}
-    #sidebar QFrame#card, #strip QFrame#card {{ border-color: transparent; }}
     QFrame#cardSunken {{ background: {BG_SUNKEN}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD - 2}px; }}
     QFrame#panel {{ background: {BG_CARD}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
     QFrame#dashed {{ background: transparent; border: 1.5px dashed {BORDER}; border-radius: {RADIUS_CARD}px; }}

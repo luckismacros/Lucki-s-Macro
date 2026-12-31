@@ -38,12 +38,11 @@ from input_controller import (
 
 from . import theme, dialogs, docking, phases, brand
 from .pages import PAGE_CLASSES, OthersPage
+from .home import FarmList, pick_for
 from .widgets import (
-    Button, IconButton, StatusPill, Card, FixRow, StatCard, SwapColumn, FadeStack,
+    Button, IconButton, StatusPill, Card, CheckRow, FixRow, StatCard, ActivityBar, SwapColumn,
     Toast, PulseDot, VScroll, label, icon_pixmap, add_shadow,
 )
-from .art import ArtBanner
-from .home import PickView, RunView, SlideStack, Guide, pick_for
 
 NAV = [
     ("story", "Story", "story"), ("raids", "Raids", "raids"), ("challenges", "Challenges", "challenges"),
@@ -307,24 +306,49 @@ class MainWindow(QMainWindow):
         col.addLayout(brand)
         self._style_logo()
 
-        # Three screens in the same place: pick a mode, set it up, watch it run (home.py).
-        self.nav = PickView()
-        self.nav.changed.connect(self._on_nav)
+        col.addSpacing(6)
+        col.addWidget(label("What to farm", "section"))
+        self.nav = FarmList()
         self.nav.picked.connect(self._on_pick)
-        self.setup_view = self._build_setup()
-        self.run_view = RunView()
-        self.run_view.leave.connect(self._leave_run_view)
-        self.now_title, self.now_detail = self.run_view.title, self.run_view.detail
-        self.now_dot, self.now_bar = self.run_view.dot, self.run_view.sweep
-        self.views = SlideStack()
-        for view in (self.nav, self.setup_view, self.run_view):
-            self.views.add(view)
-        col.addSpacing(2)
-        col.addWidget(self.views, 1)
+        self.nav.changed.connect(self._on_nav)
+        col.addWidget(self.nav)
 
-        self.start_hint = label("", "hint", wrap=True)
-        self.start_hint.setAlignment(Qt.AlignCenter)
-        col.addWidget(self.start_hint)
+        col.addSpacing(6)
+        setup_head = QHBoxLayout()
+        setup_head.addWidget(label("Set up", "section"), 1)
+        self.setup_hint = label("", "hint")
+        setup_head.addWidget(self.setup_hint)
+        col.addLayout(setup_head)
+
+        scroll = VScroll()
+        inner = QWidget()
+        inner_col = QVBoxLayout(inner)
+        inner_col.setContentsMargins(0, 0, 4, 0)
+        inner_col.setSpacing(14)
+        self.page_stack = SwapColumn()
+        self.pages = {}
+        for key, cls in PAGE_CLASSES.items():
+            page = cls(self)
+            page.changed.connect(self._on_page_changed)
+            self.page_stack.addWidget(page)
+            self.pages[key] = page
+        inner_col.addWidget(self.page_stack)
+
+        ready = QVBoxLayout()
+        ready.setSpacing(8)
+        ready.addWidget(label("Before you start", "section"))
+        self.ready_card = Card("cardSunken", margins=(12, 10, 12, 10), spacing=7)
+        self.ready_rows = {}
+        self.auto_row = FixRow("They're on", self._confirm_game_settings)
+        self.auto_row.set_state("warn", "In the game's settings, turn on Auto Start and Auto Retry.")
+        self.ready_card.body.addWidget(self.auto_row)
+        ready.addWidget(self.ready_card)
+        inner_col.addLayout(ready)
+        inner_col.addStretch(1)
+        scroll.setWidget(inner)
+        self.setup_scroll = scroll
+        col.addWidget(scroll, 1)
+
         self.start_btn = Button("Start", "success", icon="play", key_hint="F7", height=50, font_px=15)
         self.start_btn.setToolTip("F7 starts and stops it from anywhere - even while you're clicked into Roblox")
         self.start_btn.clicked.connect(self.toggle_run)
@@ -334,13 +358,11 @@ class MainWindow(QMainWindow):
                                   "Resume carries on from wherever the game is.")
         self.pause_btn.clicked.connect(self.toggle_pause)
         self.pause_btn.hide()
-        self.run_row = QWidget()
-        run_row = QHBoxLayout(self.run_row)
-        run_row.setContentsMargins(0, 0, 0, 0)
+        run_row = QHBoxLayout()
         run_row.setSpacing(8)
         run_row.addWidget(self.start_btn, 3)
         run_row.addWidget(self.pause_btn, 2)
-        col.addWidget(self.run_row)
+        col.addLayout(run_row)
 
         foot = QHBoxLayout()
         foot.setSpacing(2)
@@ -360,75 +382,6 @@ class MainWindow(QMainWindow):
         foot.addWidget(quit_btn)
         col.addLayout(foot)
         return side
-
-    def _build_setup(self):
-        view = QWidget()
-        col = QVBoxLayout(view)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(10)
-        back = Button("All farms", "ghost", icon="chevron_left", height=34)
-        back.clicked.connect(lambda: self.show_view(self.nav))
-        col.addWidget(back)
-        self.setup_banner = ArtBanner(76)
-        col.addWidget(self.setup_banner)
-        self.setup_name = label("", "h2")
-        col.addWidget(self.setup_name)
-        self.setup_line = label("", "muted", wrap=True)
-        col.addWidget(self.setup_line)
-
-        scroll = VScroll()
-        inner = QWidget()
-        inner_col = QVBoxLayout(inner)
-        inner_col.setContentsMargins(0, 0, 4, 0)
-        inner_col.setSpacing(12)
-        # Only what still needs doing. Everything fine = nothing here.
-        self.ready_card = Card("cardSunken", margins=(12, 11, 12, 11), spacing=9)
-        self.ready_rows = {}
-        self.ready_card.hide()
-        inner_col.addWidget(self.ready_card)
-        self.page_stack = SwapColumn()
-        self.pages = {}
-        for key, cls in PAGE_CLASSES.items():
-            page = cls(self)
-            page.changed.connect(self._on_page_changed)
-            self.page_stack.addWidget(page)
-            self.pages[key] = page
-        inner_col.addWidget(self.page_stack)
-        inner_col.addStretch(1)
-        scroll.setWidget(inner)
-        self.setup_scroll = scroll
-        col.addWidget(scroll, 1)
-        return view
-
-    def show_view(self, view):
-        """Slides to the Pick, Set up or Running screen."""
-        self.views.go(view)
-        picking = view is self.nav
-        self.run_row.setVisible(not picking)
-        self.start_hint.setVisible(view is self.setup_view)
-        self.guide.set_step(0 if picking else 1 if self._blocking() else 2)
-
-    def _leave_run_view(self):
-        if self.engine.running or (getattr(self, "_queue", None) or {}).get("active"):
-            return
-        self._phase_code = "IDLE"
-        self._show_idle()
-
-    def _show_header(self, page):
-        pick = pick_for(page)
-        category, key = pick.art or ("", "")
-        self.setup_banner.set_art(category, key, pick.title)
-        self.setup_name.setText(pick.title)
-        self.setup_name.setVisible(not pick.art)
-        self.setup_line.setText(pick.line + ".")
-        self.nav.mark(pick)
-
-    def _on_pick(self, pick):
-        """A card on the Pick screen: its page, with that page's own choice made."""
-        page = self.pages[pick.page]
-        if pick.sub and page.mode.value() != pick.sub:
-            page.mode.set_value(pick.sub, emit=True, animate=False)
-        self.nav.select(pick.page, emit=True)
 
     def _style_logo(self):
         pix = QPixmap(brand.LOGO_PATH)
@@ -452,6 +405,18 @@ class MainWindow(QMainWindow):
         self.logo.setStyleSheet(f"border: 1.5px solid {theme.accent()}; border-radius: 9px;")
         self.logo.setPixmap(out)
 
+    def _on_pick(self, pick):
+        """A farm clicked in the list: its page, with that page's own choice made."""
+        page = self.pages[pick.page]
+        if pick.sub and page.mode.value() != pick.sub:
+            page.mode.set_value(pick.sub, emit=True, animate=False)
+        self.nav.open_page(pick.page, emit=True)
+
+    def _confirm_game_settings(self):
+        self.user_settings["game_settings_confirmed"] = True
+        settings.save(self.user_settings)
+        self.refresh_ready()
+
     def _build_strip(self):
         strip = QFrame()
         strip.setObjectName("strip")
@@ -460,22 +425,32 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(14, 14, 14, 14)
         row.setSpacing(12)
 
+        now = Card("card", margins=(16, 13, 16, 14), spacing=4)
+        now.setFixedWidth(380)
+        head = QHBoxLayout()
+        head.addWidget(label("Right now", "section"), 1)
+        self.now_progress = label("", "title")          # "Wave 14 of 28"
+        head.addWidget(self.now_progress)
+        self.now_dot = PulseDot(theme.TEXT_DIM, False, size=14, dot=7)
+        head.addWidget(self.now_dot)
+        now.body.addLayout(head)
+        self.now_title = label("Ready when you are", "big", wrap=True)
+        now.body.addWidget(self.now_title)
+        self.now_detail = label("", "muted", wrap=True)
+        now.body.addWidget(self.now_detail)
+        now.body.addStretch(1)
+        self.now_bar = ActivityBar()
+        now.body.addWidget(self.now_bar)
+        row.addWidget(now)
+
         self.stats = {}
-        numbers = QWidget()
-        nrow = QHBoxLayout(numbers)
-        nrow.setContentsMargins(0, 0, 0, 0)
-        nrow.setSpacing(12)
-        for key, title in (("time", "Running for"), ("matches", "Matches"), ("wl", "Won / lost"), ("rate", "Win rate")):
+        for key, title in (("time", "Running for"), ("matches", "Matches"), ("wl", "Won / lost"),
+                           ("rate", "Win rate"), ("restarts", "Restarted")):
             card = StatCard(title)
             card.setMinimumWidth(128)
-            nrow.addWidget(card, 1)
+            card.setMaximumWidth(170)
+            row.addWidget(card)
             self.stats[key] = card
-        self.guide = Guide()
-        self.strip_stack = FadeStack()
-        self.strip_stack.addWidget(self.guide)
-        self.strip_stack.addWidget(numbers)
-        self._numbers = numbers
-        row.addWidget(self.strip_stack, 3)
 
         act = Card("card", margins=(14, 12, 10, 10), spacing=6)
         act.setMinimumWidth(260)
@@ -499,7 +474,7 @@ class MainWindow(QMainWindow):
         self.feed_stack.addWidget(self.activity)
         self.feed_stack.addWidget(self.log_view)
         act.body.addWidget(self.feed_stack, 1)
-        row.addWidget(act, 2)
+        row.addWidget(act, 1)
         self._strip = strip
         return strip
 
@@ -804,7 +779,7 @@ class MainWindow(QMainWindow):
         self._update_slot_placeholder()
         self.refresh_ready()
         self.log("Roblox released - it's a normal window again." if restored
-                 else "Roblox wasn't docked, so there was nothing to release.")
+                 else "Roblox wasn't connected.")
 
     def _update_slot_placeholder(self):
         state = self.dock_state
@@ -1264,7 +1239,7 @@ class MainWindow(QMainWindow):
             time.sleep(2.0)
 
         def show():
-            self.nav.select(key, emit=True)
+            self.nav.open_page(key, emit=True)
             if key == "monsterclash" and monster_clash_mode in config.MONSTER_CLASH_MODES:
                 page.mode.set_value(monster_clash_mode, emit=True, animate=False)
             return True
@@ -1362,9 +1337,9 @@ class MainWindow(QMainWindow):
         if hourly and page.key != "rift":
             self.log("The hourly rift is on: just before each hour it leaves to play the rift, then comes back."
                      if walk else "The hourly rift is on, but the walk to it isn't recorded, so rifts are skipped.")
-        self._last_run_page = page
         self._set_running_ui(True)
         self.refresh_stats()
+        self._last_run_page = page
         return True, f"{page.summary()} - {page.runs.describe() if page.runs else 'forever'}."
 
     def stop_bot(self):
@@ -1431,13 +1406,9 @@ class MainWindow(QMainWindow):
         self.start_btn.update()
         for key, page in self.pages.items():
             page.set_locked(running)
-        if running:
-            queue = getattr(self, "_queue", None) or {}
-            step = queue.get("page") if queue.get("active") else None
-            self.run_view.set_page(step or getattr(self, "_last_run_page", None) or self.current_page())
-            self.run_view.set_progress(None)
-            self.show_view(self.run_view)
-        self.run_view.back.setVisible(not running)
+        self.nav.set_running(running)
+        if not running:
+            self.now_progress.setText("")
         self._update_pill()
 
     def _on_run_ended(self):
@@ -1549,7 +1520,7 @@ class MainWindow(QMainWindow):
         self.pages["queue"].add_item(item)
         count = len(self.pages["queue"].items)
         self.toast("Added to the queue", f"Step {count}: {item['summary']} - {item['runs_text']}. "
-                                         f"Open Queue on the first screen to see or reorder it.", "success")
+                                         f"Open Queue in the list to see or reorder it.", "success")
         self.log(f"Queue step {count} added: {item['summary']} - {item['runs_text']}.")
         self._save_timer.start()
 
@@ -1654,7 +1625,7 @@ class MainWindow(QMainWindow):
         picker.sync_recorder()
         rec.start_recording()
         if not self.dock_state.docked:
-            self.log("Recording - note Roblox isn't docked, so spots are saved relative to wherever the game window is.")
+            self.log("Recording. Roblox isn't connected, so the spots are saved from where its window is now.")
 
     def _poll_recorder(self):
         rec = self.recorder
@@ -1713,13 +1684,9 @@ class MainWindow(QMainWindow):
 
     def open_welcome(self):
         from .welcome import WelcomeDialog
-        dlg = WelcomeDialog(self)
-        first = not self.user_settings.get("welcome_done")
-        dlg.exec()
+        WelcomeDialog(self).exec()
         self.user_settings["welcome_done"] = True
         settings.save(self.user_settings)
-        if first and not self.engine.running:
-            self.show_view(self.nav)
 
     def open_editor(self, loc, var, name, picker=None):
         if self.engine.running:
@@ -1800,105 +1767,92 @@ class MainWindow(QMainWindow):
         mode = ui.get("mode")
         if mode not in self.pages or config.mode_hidden(mode) or not config.GAMEMODES.get(mode, {"enabled": True}).get("enabled"):
             mode = "portals"
-        self.nav.select(mode, emit=False, animate=False)
+        self.nav.open_page(mode)
         self._show_page(mode)
-        # Someone new starts by picking; everyone else is back where they left off, one press from Start.
-        new = not self.user_settings.get("welcome_done") and not ui
-        self.show_view(self.nav if new else self.setup_view)
 
     def _save_ui_state(self):
         self.user_settings["ui_state"] = {
-            "mode": self.nav._current,
+            "mode": self.nav._page,
             "pages": {k: p.full_state() for k, p in self.pages.items()},
         }
         settings.save(self.user_settings)
 
     def _on_nav(self, key):
         self._show_page(key)
-        if not self.engine.running:
-            self._phase_code = "IDLE"
-            self.show_view(self.setup_view)
         self._save_timer.start()
 
     def _show_page(self, key):
         page = self.pages[key]
         self.page_stack.set_current(page)
         page.on_shown()
-        self._show_header(page)
+        self.nav.mark(pick_for(page))
         self.setup_scroll.verticalScrollBar().setValue(0)
         self.refresh_ready()
 
     def _on_page_changed(self):
         if self.sender() is self.current_page():
-            self._show_header(self.current_page())
             self.refresh_ready()
         self._save_timer.start()
 
-    def _blocking(self):
-        page = self.current_page()
-        return [(t, d) for t, s, d in (page.checks() if page else []) if s == "bad"]
-
     def refresh_ready(self, flash=False):
-        """What still needs doing before Start, each with a button that sorts it when there is one."""
         rows = []
+        state = self.dock_state
+        if state.docked:
+            rows.append(("Roblox", "ok", "connected"))
+        elif roblox_is_running() if not self.preview else False:
+            rows.append(("Roblox", "warn", "open, connects on Start"))
+        else:
+            rows.append(("Roblox", "bad", "not open"))
+        confirmed = bool(self.user_settings.get("game_settings_confirmed"))
         page = self.current_page()
-        if not self.dock_state.docked and not (not self.preview and roblox_is_running()):
-            rows.append(("Roblox", "warn", "Open Roblox and join the game first.", None, None))
-        if page is not None and page.needs_auto_start and not self.user_settings.get("game_settings_confirmed"):
-            rows.append(("Auto Start", "warn", "In the game's settings, turn on Auto Start and Auto Retry.",
-                         "They're on", self._confirm_game_settings))
-        for text, st, detail in (page.checks() if page is not None else []):
-            if st in ("bad", "warn"):
-                rows.append((text, st, f"{text}: {detail}.", None, None))
+        needed = page is not None and page.needs_auto_start
+        self.auto_row.setVisible(needed and not confirmed)
+        if needed and confirmed:
+            rows.append(("Auto Start & Retry", "ok", "on in the game"))
+        rows.extend(page.checks() if page is not None else [])
         hourly, walk = self.rift_options()
-        if hourly and not walk and page is not None and page.key != "rift":
-            rows.append(("Hourly rift", "warn", "The hourly rift is on, but the walk to it isn't recorded.",
-                         "Open Rift", lambda: self.nav.select("rift", emit=True)))
+        if hourly and page is not None and page.key != "rift":
+            rows.append(("Hourly rift", "ok" if walk else "warn",
+                         "on" if walk else "walk not recorded"))
+        rows.append(("Discord alerts", "ok" if notify.is_configured() else "idle",
+                     "connected" if notify.is_configured() else "not set up"))
 
         seen = set()
-        for key, st, sentence, button, action in rows:
-            row = self.ready_rows.get(key)
+        for text, st, detail in rows:
+            row = self.ready_rows.get(text)
             if row is None:
-                row = self.ready_rows[key] = FixRow(button, action)
+                row = CheckRow(text)
+                self.ready_rows[text] = row
                 self.ready_card.body.addWidget(row)
-            row.set_state(st, sentence)
+            row.set_state(st, detail)
             row.show()
-            seen.add(key)
-        for key, row in self.ready_rows.items():
-            if key not in seen:
+            seen.add(text)
+        for text, row in self.ready_rows.items():
+            if text not in seen:
                 row.hide()
-        self.ready_card.setVisible(bool(rows))
-        if flash:
-            self.ready_card.setStyleSheet(f"QFrame#cardSunken {{ border: 1.5px solid {theme.DANGER}; }}")
-            self.setup_scroll.verticalScrollBar().setValue(0)
-            QTimer.singleShot(1400, lambda: self.ready_card.setStyleSheet(""))
 
-        self._show_start_hint()
+        blocking = [(t, d) for t, s, d in rows if s == "bad" and t != "Roblox"]
+        self.setup_hint.setText("ready" if not blocking else "")
+        self.setup_hint.setStyleSheet(f"color: {theme.SUCCESS_TEXT}; font-size: 11.5px;")
+        if flash:
+            self.ready_card.setStyleSheet(f"QFrame#cardSunken {{ border: 1px solid {theme.DANGER}; }}")
+            QTimer.singleShot(1400, lambda: self.ready_card.setStyleSheet(""))
         if not self.engine.running and self._phase_code in ("IDLE",):
-            self._show_idle()
+            self._show_idle(blocking)
         self._update_pill()
 
-    def _confirm_game_settings(self):
-        self.user_settings["game_settings_confirmed"] = True
-        settings.save(self.user_settings)
-        self.refresh_ready()
-
-    def _show_start_hint(self):
+    def _show_idle(self, blocking=None):
         page = self.current_page()
-        blocked = bool(self._blocking())
-        self.start_hint.setText("Finish the step above first." if blocked else
-                                "Press Start to play the steps in order." if page is not None and page.key == "queue" else
-                                "Go to the game's lobby, then press Start.")
-        if self.views.current() is self.setup_view:
-            self.guide.set_step(1 if blocked else 2)
-
-    def _show_idle(self):
-        """Nothing is going on: off the Running screen, back to the setup."""
-        self.now_bar.set_active(False)
-        self.now_dot.set_state(theme.TEXT_DIM, False)
-        self._show_start_hint()
-        if self.views.current() is self.run_view:
-            self.show_view(self.setup_view)
+        if blocking is None:
+            blocking = [(t, d) for t, s, d in (page.checks() if page else []) if s == "bad"]
+        if blocking:
+            t, d = blocking[0]
+            self._on_phase_display("Almost ready", f"{t}: {d}.", "idle")
+        else:
+            summary = page.summary() if page else ""
+            self._on_phase_display("Ready when you are",
+                                   "Press Start to play the steps in order." if page is not None and page.key == "queue" else
+                                   f"{summary}. Go to the game's lobby, then press Start.", "idle")
 
     def _update_pill(self):
         if self.recorder.is_recording:
@@ -1922,14 +1876,16 @@ class MainWindow(QMainWindow):
     def refresh_stats(self):
         s = SESSION
         started = s.started_at is not None
-        self.strip_stack.set_current(self._numbers if started else self.guide)
-        self.run_view.set_results(s.victories if started else 0, s.defeats if started else 0)
+        never = bool(self.user_settings.get("never_stop"))
         if not started:
+            self.stats["time"].set_value("-", "")
+            self.stats["matches"].set_value(0, "")
+            self.stats["wl"].set_value("- / -", "")
+            self.stats["rate"].set_value("-", "")
+            self.stats["restarts"].set_value(0, f"Never stop is {'on' if never else 'off'}")
             return
-        since = f"since {time.strftime('%H:%M', time.localtime(s.started_at))}"
-        if s.restarts:
-            since += f", restarted {s.restarts}x"
-        self.stats["time"].set_value(format_duration(s.elapsed), since)
+        since = time.strftime("%H:%M", time.localtime(s.started_at))
+        self.stats["time"].set_value(format_duration(s.elapsed), f"since {since}")
         self.stats["matches"].set_value(s.matches, f"about {format_duration(s.avg_match)} each" if s.avg_match else "")
         extra = f"reconnected {s.disconnects}x" if s.disconnects else ""
         self.stats["wl"].set_value(f"{s.victories} / {s.defeats}", extra)
@@ -1941,15 +1897,12 @@ class MainWindow(QMainWindow):
             self.stats["rate"].set_value(f"{rate}%", sub, color)
         else:
             self.stats["rate"].set_value("-", "")
-        self.run_view.set_progress(self._progress() if self.engine.running else None)
-
-    def _progress(self):
-        """How far the run is: the mode's own count (waves), or matches out of the number picked."""
-        found = progress.get()
-        if found:
-            return found
-        limit = int(self.engine.match_limit or 0)
-        return ("Match", min(SESSION.victories + SESSION.defeats, limit), limit) if limit else None
+        self.stats["restarts"].set_value(s.restarts, f"Never stop is {'on' if never else 'off'}")
+        found = progress.get() if self.engine.running else None
+        if not found and self.engine.running and self.engine.match_limit:
+            limit = int(self.engine.match_limit)
+            found = ("Match", min(s.victories + s.defeats, limit), limit)
+        self.now_progress.setText("" if not found else f"{found[0]} {found[1]} of {found[2]}" if found[2] else f"{found[0]} {found[1]}")
 
     def _every_second(self):
         if self.engine.running:
@@ -1983,7 +1936,9 @@ class MainWindow(QMainWindow):
             self._show_idle()
             return
         if not detail and self.engine.running:
-            detail = (getattr(self, "_last_run_page", None) or self.current_page()).summary()
+            detail = self.current_page().summary()
+            if SESSION.matches:
+                detail = f"Match {SESSION.matches} · {detail}"
         self._on_phase_display(sentence, detail, tone)
 
     def _on_phase_display(self, sentence, detail, tone):
@@ -1994,11 +1949,6 @@ class MainWindow(QMainWindow):
         moving = tone in ("work", "play", "wait")
         self.now_dot.set_state(color, moving)
         self.now_bar.set_active(moving)
-        # Something is happening (a run, a test, a Discord command) or just ended: that's the screen to be on.
-        if tone != "idle" and self.views.current() is not self.run_view:
-            self.run_view.set_page(self.current_page())
-            self.run_view.back.setVisible(not self.engine.running)
-            self.show_view(self.run_view)
 
     def _on_log(self, message, from_engine):
         stamp = time.strftime("%H:%M:%S")

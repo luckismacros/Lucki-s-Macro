@@ -69,8 +69,8 @@ class LayoutDiagram(QWidget):
         strip = QRectF(game.left(), game.bottom() + 6, game.width(), outer.bottom() - game.bottom() - 12)
         f = QFont(theme.FONT_FAMILY)
         for rect, fill, num, text in (
-            (side, theme.BG_CARD, "1", "Pick, set up\n& Start"),
-            (game, "#1d2a3a", "2", "Roblox plays here"),
+            (side, theme.BG_CARD, "1", "Pick a farm\n& Start"),
+            (game, "#29292d", "2", "Roblox plays here"),
             (strip, theme.BG_CARD, "3", "Wins, time and what happened"),
         ):
             p.setPen(QPen(QColor(theme.BORDER), 1))
@@ -201,7 +201,7 @@ class WelcomeDialog(FloatingDialog):
                                 "muted", wrap=True))
             col.addWidget(LayoutDiagram())
             col.addWidget(info_row("list", "1 · Pick what to farm and press Start",
-                                   "Click a picture, make a few choices, then go to the game's lobby and press Start. Not "
+                                   "Choose a farm in the list, make a few choices, then go to the game's lobby and press Start. Not "
                                    "sure about something? Press the ? next to it."))
             col.addWidget(info_row("monitor", "2 · The game plays here, with your results under it",
                                    "Keep the mouse off the game while the macro runs. To use it yourself, press Pause."))
